@@ -37,7 +37,8 @@ vi.mock('$lib/push/send', () => ({
 import { POST as devicePOST, DELETE as deviceDELETE } from '../../routes/api/push/device/+server';
 import { POST as tokenPOST, DELETE as tokenDELETE } from '../../routes/api/push/token/+server';
 import { POST as invitePOST } from '../../routes/api/push/invite/+server';
-import { allocRoom } from '../net/room-store.server';
+import { POST as waitingPOST } from '../../routes/api/push/waiting/+server';
+import { allocRoom, getRoom, saveRoom } from '../net/room-store.server';
 import { MAX_TOKENS_PER_DEVICE } from './store';
 
 /* ---- fixtures ---------------------------------------------------------- */
@@ -204,5 +205,81 @@ describe('push invite endpoint', () => {
 		// thing to the caller: stop holding this token.
 		expect((await invitePOST(ev({ token, code }))).status).toBe(404);
 		expect(sent).toHaveLength(0);
+	});
+});
+
+describe('push waiting endpoint', () => {
+	beforeEach(() => {
+		mem.clear();
+		sent.length = 0;
+		sendResult.current = { ok: true };
+	});
+
+	const waitingFor = async (tokens: unknown) =>
+		(await (await waitingPOST(ev({ tokens }))).json()).waiting as { token: string; code: string }[];
+
+	it('hands the room back to the device that minted the token', async () => {
+		const did = await registerDevice();
+		const token = await mintToken(did, 'Bob');
+		const { code } = await allocRoom('OFFER');
+		await invitePOST(ev({ token, code }));
+
+		// This is what makes an invitation code-free when the notification was
+		// never tapped: the invited device finds the room by itself.
+		expect(await waitingFor([token])).toEqual([{ token, code }]);
+	});
+
+	it('notifies nobody, and says nothing it was not asked about', async () => {
+		const did = await registerDevice();
+		const token = await mintToken(did, 'Bob');
+		const { code } = await allocRoom('OFFER');
+		await invitePOST(ev({ token, code }));
+		sent.length = 0;
+
+		expect(await waitingFor([])).toEqual([]);
+		expect(await waitingFor(undefined)).toEqual([]);
+		expect(await waitingFor(['made-up'])).toEqual([]);
+		expect(sent).toHaveLength(0);
+	});
+
+	it('has nothing to report until someone actually invites us', async () => {
+		const did = await registerDevice();
+		const token = await mintToken(did, 'Bob');
+		await allocRoom('OFFER');
+
+		expect(await waitingFor([token])).toEqual([]);
+	});
+
+	it('drops the invitation once that room has been joined', async () => {
+		const did = await registerDevice();
+		const token = await mintToken(did, 'Bob');
+		const { code } = await allocRoom('OFFER');
+		await invitePOST(ev({ token, code }));
+
+		const room = (await getRoom(code))!;
+		await saveRoom(code, { ...room, answer: 'ANSWER' });
+		expect(await waitingFor([token])).toEqual([]);
+	});
+
+	it('will not point at a stranger who was given the same four digits', async () => {
+		const did = await registerDevice();
+		const token = await mintToken(did, 'Bob');
+		const { code } = await allocRoom('OFFER');
+		await invitePOST(ev({ token, code }));
+
+		// Bob's room closes and a later host is handed the same code.
+		const room = (await getRoom(code))!;
+		await saveRoom(code, { offer: 'SOMEONE ELSE', answer: null, createdAt: room.createdAt + 1 });
+		expect(await waitingFor([token])).toEqual([]);
+	});
+
+	it('stops working once the recipient turns notifications off', async () => {
+		const did = await registerDevice();
+		const token = await mintToken(did, 'Bob');
+		const { code } = await allocRoom('OFFER');
+		await invitePOST(ev({ token, code }));
+
+		await deviceDELETE(ev({}, `?did=${encodeURIComponent(did)}`));
+		expect(await waitingFor([token])).toEqual([]);
 	});
 });

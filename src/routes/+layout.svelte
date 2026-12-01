@@ -8,6 +8,8 @@
 	import UpdateNotice from '$lib/components/UpdateNotice.svelte';
 	import { pwa } from '$lib/pwa.svelte';
 	import { game } from '$lib/stores/game.svelte';
+	import { invites } from '$lib/stores/invite.svelte';
+	import { UNKNOWN_PARTNER, type Invite } from '$lib/net/invite';
 	import { partners } from '$lib/partners/store.svelte';
 
 	let { children } = $props();
@@ -17,8 +19,8 @@
 	pwa.deferSwap = () => game.isOnline;
 	pwa.start();
 
-	/** An invitation that arrived while the app was already open. */
-	let pending = $state<{ code: string; from: string } | null>(null);
+	/** An invitation we are asking about before acting on it. */
+	let pending = $state<Invite | null>(null);
 
 	onMount(() => {
 		partners.load();
@@ -32,11 +34,16 @@
 
 		if (!('serviceWorker' in navigator)) return;
 		const onMessage = (event: MessageEvent) => {
-			const data = event.data as { type?: string; code?: string; from?: string } | null;
+			const data = event.data as
+				| { type?: string; code?: string; from?: string; tap?: boolean }
+				| null;
 			if (data?.type !== 'MB_INVITE' || !data.code) return;
-			const invite = { code: data.code, from: data.from || 'A friend' };
-			// Mid-game, ask first — joining would abandon whatever is on the table.
-			if (game.state && !game.isOver) pending = invite;
+			const invite = { code: data.code, from: data.from || UNKNOWN_PARTNER };
+			// Tapping the notification is itself the answer to "shall we play?", so
+			// that goes straight through. An invitation that merely arrived while
+			// the app was open has not been answered by anyone yet, and mid-game it
+			// would abandon whatever is on the table — both get asked first.
+			if (!data.tap || (game.state && !game.isOver)) pending = invite;
 			else accept(invite);
 		};
 		navigator.serviceWorker.addEventListener('message', onMessage);
@@ -48,10 +55,16 @@
 		game.identity = { peerId: partners.identity.peerId, name: partners.identity.name };
 	});
 
-	function accept(invite: { code: string; from: string }) {
+	/**
+	 * Hand the invitation to the online page, which knows how to join a room —
+	 * and, when we are hosting a room of our own for the same partner, which of
+	 * the two rooms to keep. It clears the current game itself, for the same
+	 * reason: here we cannot yet tell whether there is a room to give up.
+	 */
+	function accept(invite: Invite) {
 		pending = null;
-		game.clear();
-		goto(`${base}/online#c=${invite.code}&n=${encodeURIComponent(invite.from)}`);
+		invites.offer(invite);
+		goto(`${base}/online`);
 	}
 </script>
 
@@ -68,7 +81,9 @@
 	<p class="mt-1 text-sm text-asphalt/60">
 		{game.isOnline
 			? 'Joining them will end the game you are in.'
-			: 'Your current game is saved — you can pick it up again later.'}
+			: game.state && !game.isOver
+				? 'Your current game is saved — you can pick it up again later.'
+				: 'You will go straight to their table — no room code needed.'}
 	</p>
 	<div class="mt-4 flex gap-2">
 		<button

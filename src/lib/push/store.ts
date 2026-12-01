@@ -13,6 +13,7 @@
 
 import { getStore } from '@netlify/blobs';
 import { bytesToB64url, buf, utf8 } from '$lib/bytes';
+import { ROOM_TTL_MS } from '$lib/net/signal';
 import type { PushSubscriptionRecord } from './send';
 
 /** Most partners one device can hand out invite rights to. */
@@ -24,6 +25,8 @@ export const MAX_INVITES_PER_TOKEN_PER_DAY = 20;
 export const MAX_PUSHES_PER_DEVICE_PER_DAY = 40;
 /** A device nobody has opened in this long is assumed abandoned. */
 export const DEVICE_IDLE_DAYS = 180;
+/** How long an invitation is still worth picking up — the room's own lifetime. */
+export const PENDING_TTL_MS = ROOM_TTL_MS;
 
 export interface Counter {
 	day: string;
@@ -49,6 +52,20 @@ export interface TokenRecord {
 	createdAt: number;
 	/** Invites sent on this token today. */
 	tx: Counter;
+	/** The room last announced on this token, so the device that minted it can
+	 *  pick the invitation up without the 4-digit code — see the `waiting`
+	 *  endpoint. */
+	pending?: PendingInvite;
+}
+
+export interface PendingInvite {
+	code: string;
+	/** When the invitation was sent. */
+	at: number;
+	/** The room's own creation time. Room codes are only four digits and get
+	 *  recycled, so this is what tells "their room" from a stranger's room that
+	 *  happens to have been given the same code since. */
+	roomAt: number;
 }
 
 const store = () => getStore({ name: 'millebornes-push', consistency: 'strong' });
@@ -133,3 +150,17 @@ export const tooSoon = (tx: Counter | undefined, now = Date.now()): boolean =>
 
 export const isIdle = (rec: DeviceRecord, now = Date.now()): boolean =>
 	now - rec.lastSeenAt > DEVICE_IDLE_DAYS * 86_400_000;
+
+/**
+ * The invitation on a token, if there is one still worth acting on.
+ *
+ * Defensive about its own shape: these records are stored JSON, so one written
+ * by an earlier build may have no `pending` at all, or one without the room's
+ * creation time, which can no longer be told apart from a recycled code.
+ */
+export function freshPending(rec: TokenRecord, now = Date.now()): PendingInvite | null {
+	const p = rec.pending;
+	if (!p || typeof p.code !== 'string' || typeof p.roomAt !== 'number') return null;
+	if (typeof p.at !== 'number' || now - p.at > PENDING_TTL_MS) return null;
+	return p;
+}

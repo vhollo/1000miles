@@ -1,10 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
 	import { game } from '$lib/stores/game.svelte';
+	import { invites } from '$lib/stores/invite.svelte';
+	import { readInviteHash, yieldsTo, type Invite } from '$lib/net/invite';
 	import { partners } from '$lib/partners/store.svelte';
-	import { sendInvite } from '$lib/push/client';
+	import { fetchWaiting, sendInvite } from '$lib/push/client';
 	import type { Partner } from '$lib/partners/types';
 	import SignalExchange from '$lib/components/SignalExchange.svelte';
 	import QrScanner from '$lib/components/QrScanner.svelte';
@@ -13,8 +15,16 @@
 	import PushToggle from '$lib/components/PushToggle.svelte';
 	import Lobby from '$lib/components/Lobby.svelte';
 
-	type Mode = 'menu' | 'partners' | 'inviting' | 'host' | 'join' | 'direct';
+	type Mode = 'menu' | 'partners' | 'inviting' | 'joining' | 'host' | 'join' | 'direct';
 	let mode = $state<Mode>('menu');
+
+	/**
+	 * How often a host waiting on an invitation re-checks whether that same
+	 * partner has opened a room too. Covers the one case the notifications
+	 * can't: we invited each other at the same moment and their invitation
+	 * never reached us.
+	 */
+	const MUTUAL_CHECK_MS = 15_000;
 
 	let roomCode = $state(''); // host's 4-digit code
 	let joinCode = $state(''); // guest's input
@@ -34,6 +44,12 @@
 	let now = $state(Date.now());
 	/** Set when a pushed invite turns out to have expired, so we can offer to invite back. */
 	let expiredFrom = $state<string | null>(null);
+	/** The partner whose room we are joining, while that is happening. */
+	let joiningName = $state<string | null>(null);
+	/** Set when that partner invited us at the same moment and will join us here. */
+	let mutualWith = $state<string | null>(null);
+	/** Rooms partners already have open for us: peerId → room code. */
+	let waitingRooms = $state(new Map<string, string>());
 
 	/** Asking for a nickname first, then running whatever they were trying to do. */
 	let pendingAction = $state<(() => void) | null>(null);
@@ -43,25 +59,54 @@
 		partners.load();
 
 		const hash = new URLSearchParams(location.hash.slice(1));
-		const invite = hash.get('j');
-		const code = hash.get('c');
-		if (invite || code) history.replaceState(null, '', location.pathname);
+		const direct = hash.get('j');
+		const invite = readInviteHash(location.hash);
+		if (direct || invite) history.replaceState(null, '', location.pathname);
 
-		if (invite) {
+		if (direct) {
 			mode = 'direct';
-			void directJoin(invite);
-		} else if (code) {
-			// Arrived from a partner's notification — join their room straight away.
-			expiredFrom = hash.get('n');
-			mode = 'join';
-			joinCode = code;
-			void joinGame();
+			void directJoin(direct);
+		} else if (invite) {
+			// The app was opened by tapping a partner's notification. Everything
+			// that joins a room goes through the same place, so hand it over.
+			invites.offer(invite);
 		} else if (new URL(location.href).searchParams.get('invite')) {
 			mode = 'partners';
 		}
 
+		// Someone may have invited us while the app was shut, or we may have
+		// swiped the notification away. Asking means no code has to be typed.
+		void checkWaiting();
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') void checkWaiting();
+		};
+		document.addEventListener('visibilitychange', onVisible);
+
 		const tick = setInterval(() => (now = Date.now()), 1000);
-		return () => clearInterval(tick);
+		return () => {
+			clearInterval(tick);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
+	});
+
+	// An invitation can land at any moment — tapped from a notification, or
+	// handed over by the root layout while this page is the one already open.
+	$effect(() => {
+		if (!invites.incoming) return;
+		const invite = invites.take();
+		// `acceptInvite` reads plenty of state of its own; it is answering an
+		// event, not deriving anything, so keep it out of this effect's
+		// dependencies.
+		if (invite) untrack(() => void acceptInvite(invite));
+	});
+
+	// While we wait for an invited partner, keep an eye out for a room of their
+	// own (see `MUTUAL_CHECK_MS`).
+	$effect(() => {
+		if (mode !== 'inviting' || !invitee || game.connected) return;
+		const partner = invitee;
+		const timer = setInterval(() => void checkMutual(partner), MUTUAL_CHECK_MS);
+		return () => clearInterval(timer);
 	});
 
 	// Both peers head for the board once the host leaves the lobby.
@@ -102,27 +147,118 @@
 		busy = false;
 	}
 
-	async function joinGame() {
+	async function joinGame(): Promise<boolean> {
 		busy = true;
 		error = null;
 		try {
 			await game.joinRoom(joinCode);
-			// success shows the lobby via `game.connected`
+			return true; // success shows the lobby via `game.connected`
 		} catch (e) {
 			const message = e instanceof Error ? e.message : 'Could not join that room.';
 			error = expiredFrom
 				? `${expiredFrom}'s invitation has expired — their room has closed.`
 				: message;
 			busy = false;
+			return false;
+		}
+	}
+
+	/* ---- invitations between partners: no code at either end ---- */
+
+	/**
+	 * Act on an invitation, from wherever it reached us.
+	 *
+	 * The one thing that needs deciding is a mutual invitation: we are hosting
+	 * a room for the very partner who is now inviting us, so there are two
+	 * rooms and nobody in either. `yieldsTo` picks the side that gives its own
+	 * room up, and picks the same side on both phones.
+	 */
+	async function acceptInvite(invite: Invite) {
+		const partner = partners.list.find((p) => p.name === invite.from);
+
+		if (
+			mode === 'inviting' &&
+			invitee &&
+			partner &&
+			partner.peerId === invitee.peerId &&
+			!game.connected &&
+			!yieldsTo(partners.identity.peerId, partner.peerId)
+		) {
+			mutualWith = partner.name; // we keep this table; they are on their way
+			return;
+		}
+
+		await joinInvited(invite.from, invite.code);
+	}
+
+	/** Join the room a partner opened for us, giving up any room of our own. */
+	async function joinInvited(name: string, code: string) {
+		expiredFrom = name; // so a room that has closed can offer to invite back
+		joiningName = name;
+		mutualWith = null;
+		joinCode = code;
+		mode = 'joining';
+		game.clear();
+		if (await joinGame()) return;
+		// The error banner says what happened. Whatever we thought was open for
+		// us clearly isn't, so ask again rather than offering it a second time.
+		mode = 'menu';
+		waitingRooms = new Map();
+		void checkWaiting();
+	}
+
+	/** Ask which partners have a room open for us right now. */
+	async function checkWaiting() {
+		const mine = partners.list.filter((p) => p.ourToken);
+		const open = await fetchWaiting(mine.map((p) => p.ourToken!));
+		if (open.size === 0 && waitingRooms.size === 0) return;
+		waitingRooms = new Map(
+			mine
+				.filter((p) => open.has(p.ourToken!))
+				.map((p) => [p.peerId, open.get(p.ourToken!)!] as const)
+		);
+	}
+
+	/**
+	 * We invited `partner` and are waiting. If they opened a room for us too,
+	 * one of us has to come over rather than both sitting and waiting.
+	 */
+	async function checkMutual(partner: Partner) {
+		if (!partner.ourToken || game.connected) return;
+		const open = (await fetchWaiting([partner.ourToken])).get(partner.ourToken);
+		if (!open || game.connected || mode !== 'inviting') return;
+		if (yieldsTo(partners.identity.peerId, partner.peerId)) {
+			await joinInvited(partner.name, open);
+		} else {
+			mutualWith = partner.name;
 		}
 	}
 
 	/* ---- inviting a saved partner ---- */
 	async function invitePartner(partner: Partner) {
-		if (!partner.theirToken) return;
 		busy = true;
 		error = null;
 		invitee = partner;
+		mutualWith = null;
+
+		// They may already have a room open for us — their notification could
+		// have been swiped away, or we could both be reaching for the phone at
+		// the same moment. Joining it beats opening a second room nobody is
+		// watching, and costs neither of us a code.
+		if (partner.ourToken) {
+			const open = (await fetchWaiting([partner.ourToken])).get(partner.ourToken);
+			if (open) {
+				await joinInvited(partner.name, open);
+				return;
+			}
+		}
+		// Without their token we cannot notify them, and by now we know they
+		// have no room open for us either.
+		if (!partner.theirToken) {
+			busy = false;
+			return;
+		}
+
 		try {
 			// Keep the room open for as long as it lives: a notification may well
 			// be answered several minutes later.
@@ -243,7 +379,12 @@
 					<p class="mb-2 font-display text-[0.65rem] font-bold uppercase tracking-widest text-white/35">
 						Your partners
 					</p>
-					<PartnerList oninvite={(p) => withName(() => void invitePartner(p))} busyPeerId={busy ? invitee?.peerId ?? null : null} />
+					<PartnerList
+				oninvite={(p) => withName(() => void invitePartner(p))}
+				onjoin={(p, code) => withName(() => void joinInvited(p.name, code))}
+				waiting={waitingRooms}
+				busyPeerId={busy ? invitee?.peerId ?? null : null}
+			/>
 				</div>
 				<div class="rounded-2xl border-2 border-white/15 bg-white/5 p-3 backdrop-blur-sm">
 					<PushToggle />
@@ -262,6 +403,7 @@
 					withName(() => {
 						mode = 'join';
 						error = null;
+						expiredFrom = null;
 					})}
 				class="rounded-xl border-2 border-red-400 bg-mb-red px-5 py-5 text-left font-display text-lg font-black text-white shadow-[0_5px_0_#9b0f0f] transition active:translate-y-1 active:shadow-none"
 			>
@@ -291,7 +433,12 @@
 				</button>
 			{/if}
 		{:else if mode === 'partners'}
-			<PartnerList oninvite={(p) => withName(() => void invitePartner(p))} busyPeerId={busy ? invitee?.peerId ?? null : null} />
+			<PartnerList
+				oninvite={(p) => withName(() => void invitePartner(p))}
+				onjoin={(p, code) => withName(() => void joinInvited(p.name, code))}
+				waiting={waitingRooms}
+				busyPeerId={busy ? invitee?.peerId ?? null : null}
+			/>
 			{#if partners.list.length === 0}
 				<p class="text-sm text-white/60">
 					No partners saved yet. Play someone once and you'll be offered the chance to keep them.
@@ -320,9 +467,27 @@
 					{minutesLeft > 0 ? `Open for ${minutesLeft} more minute${minutesLeft === 1 ? '' : 's'}` : 'This room has closed'}
 				</p>
 			</div>
+			{#if mutualWith}
+				<p class="rounded-xl bg-white/10 px-3 py-2 text-sm font-semibold text-white/70">
+					{mutualWith} invited you at the same moment — they're joining this table, so there's
+					nothing to type.
+				</p>
+			{/if}
 			<div class="flex items-center justify-center gap-2 text-white/50">
 				<span class="h-3 w-3 animate-ping rounded-full bg-amber-400"></span>
 				<span class="font-display font-bold">Waiting for {invitee?.name}…</span>
+			</div>
+		{:else if mode === 'joining'}
+			<div class="rounded-2xl border-2 border-white/20 bg-white/10 p-6 text-center backdrop-blur-sm shadow-[0_4px_24px_rgba(0,0,0,0.3)]">
+				<p class="font-display text-sm font-bold uppercase tracking-widest text-white/50">
+					Joining
+				</p>
+				<p class="mt-1 font-display text-3xl font-black text-white">{joiningName}</p>
+				<p class="mt-2 text-sm text-white/50">They opened a table for you.</p>
+			</div>
+			<div class="flex items-center justify-center gap-2 text-white/50">
+				<span class="h-3 w-3 animate-ping rounded-full bg-amber-400"></span>
+				<span class="font-display font-bold">Connecting…</span>
 			</div>
 		{:else if mode === 'host'}
 			{#if busy && !roomCode}

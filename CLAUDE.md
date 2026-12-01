@@ -13,7 +13,8 @@ Three ways to play:
 - **2 players, pass & play** — one device; the board is covered on hand-off.
 - **Online** — peer-to-peer WebRTC, host-authoritative. Three ways to pair: a 4-digit room
   code, a scanned/shared QR link with no server at all, or a push notification to someone
-  on your saved partner list.
+  on your saved partner list. Between saved partners nobody ever types a code — see
+  "Push invitations".
 
 ## Commands
 
@@ -62,6 +63,7 @@ src/lib/net/           online play
   peer.ts              WebRTC RTCPeerConnection + DataChannel
   codec.ts             deflate-raw + base64url encoding of SDP blobs; extractCode()
   qr.ts                dependency-free QR encoder (byte mode, ECC L/M, versions 1–40)
+  invite.ts            pure: readInviteHash (`#c=1234&n=Jo`) · yieldsTo (mutual-invite tie-break)
   signal.ts            client for /api/signal (room codes); owns ROOM_TTL_MS
   room-store.server.ts the rooms themselves, in Netlify Blobs
   handshake.ts         the `hello` exchange that settles both display names
@@ -85,6 +87,7 @@ src/lib/server/http.ts readJson / str, shared by the API routes
 src/lib/pwa.svelte.ts  self-updating service worker registration
 src/lib/stores/
   game.svelte.ts       GameStore — runes class: persistence, AI loop, online orchestration
+  invite.svelte.ts     `invites` — the one incoming invitation, layout → /online hand-off
 src/lib/components/    Card, Hand, Tableau, Board, Odometer, Modal, Scoreboard, InstallButton,
                        SignalExchange, QrCode, QrScanner, Lobby, PartnerList, PushToggle,
                        NicknamePrompt, UpdateNotice
@@ -95,6 +98,7 @@ src/routes/            / (menu) · /play (board) · /rules · /online (pairing +
   api/push/device/     POST a subscription → device id · DELETE to unregister
   api/push/token/      POST to mint one partner's invite token · DELETE to revoke it
   api/push/invite/     POST to spend a token: notify that device about a room code
+  api/push/waiting/    POST the tokens we minted → which partners have a room open for us
 src/service-worker.ts  offline app-shell cache + push / notificationclick / resubscribe
 ```
 
@@ -176,7 +180,9 @@ Host-authoritative, so a tampered client can't cheat.
    or a share link (`/online#j=<code>` / `#a=<code>`, parsed by `extractCode`), scanning with
    `QrScanner` or pasting. This is the path that still works on a LAN with no internet.
 3. **Push invite** — the host creates a room as in (1) and then asks the server to notify a
-   saved partner about the code. See "Push invitations" below.
+   saved partner about the code. The invited side never sees the code: tapping the
+   notification joins, and so does the "Join" button that appears when the notification was
+   missed. See "Push invitations" below.
 
 **Once the channel opens:**
 
@@ -250,11 +256,43 @@ an account. It is a **capability** model, not an identity one.
    to `/api/push/invite`. The server checks the room actually exists (via
    `room-store.server.ts`), then sends an encrypted push; the worker shows a notification,
    and a tap carries the code straight into the game.
+4. The invite is also **recorded against the token** (`pending: { code, at, roomAt }`), so the
+   invited device can find the room without the notification: `/api/push/waiting` takes the
+   tokens *we* minted and answers which of them have a room open for us right now. `/online`
+   asks on open and on refocus, and `PartnerList` turns that partner's button into "Join".
+   The token is the mailbox name — we minted it and handed it over, so the two of us are the
+   only ones who know it, and the answer is only the room code the invitation was already
+   carrying. Nothing is sent and nothing changes.
+
+**No code between partners.** Three paths lead to the same place, and none of them asks for
+four digits:
+
+- The notification is tapped → `#c=<code>&n=<name>` → `readInviteHash` → the invite store.
+- The app is already open when the push arrives → the worker posts `MB_INVITE` to every
+  window (`tap: false`, so the root layout asks before taking over) → the invite store.
+- The notification never arrived → `/api/push/waiting` finds the room.
+
+`stores/invite.svelte.ts` exists because `+layout.svelte` hears about invitations wherever we
+are, while only `/online` knows how to join one — and `/online` may already be the page we
+are on, where `onMount` would never run again. Don't go back to carrying the invitation in a
+navigation hash.
+
+**Inviting each other at the same moment** leaves two rooms with nobody in either.
+`invitePartner` looks for an open room before creating one, which settles all but true
+simultaneity; for that, `yieldsTo(myPeerId, theirPeerId)` picks the side that gives its own
+room up — the same side on both phones, with no extra message. The side that keeps hosting
+only says so (`mutualWith`) and never joins, so the two can't swap places. A host waiting on
+an invitation re-checks every `MUTUAL_CHECK_MS` (15s), which is what rescues the case where
+their invitation to us was never delivered at all.
 
 Things to preserve when touching this:
 
 - **Tokens are stored hashed** (`hashKey`), so a dump of the store yields no working
   capability. The device record and the token record are separate blobs on purpose.
+- **A recycled room code must not point at a stranger.** Codes are four digits and get
+  reused, so a pending invite stores the room's `createdAt` and the lookup only answers while
+  the live room is that same room, and still unanswered. `freshPending` also expires an
+  invitation after `PENDING_TTL_MS` (the room's own lifetime).
 - **Every limit is in `store.ts`**, not scattered through the endpoints:
   `MAX_TOKENS_PER_DEVICE` (20), `INVITE_COOLDOWN_MS` (30s), `MAX_INVITES_PER_TOKEN_PER_DAY`
   (20), `MAX_PUSHES_PER_DEVICE_PER_DAY` (40, so one device can't be buried by several
@@ -305,11 +343,11 @@ component tests and no jsdom.
   plus hand-built states asserting the AI won't gift a useful card away.
 - `src/lib/game/text.test.ts` — the "You drive" / "AI drives" conjugation.
 - `src/lib/net/*.test.ts` — codec round-trips, QR encoding, redaction, host validation of
-  guest moves, the hello/name handshake, and the signal endpoint against an in-memory
-  `@netlify/blobs` mock.
+  guest moves, the hello/name handshake, the invitation hash and mutual-invite tie-break, and
+  the signal endpoint against an in-memory `@netlify/blobs` mock.
 - `src/lib/partners/file.test.ts` — the pure partner-file functions against a fake storage.
 - `src/lib/push/*.test.ts` — VAPID signing and payload encryption against known vectors, and
-  the four endpoints with `@netlify/blobs`, `config.server` and `send` all mocked. That last
+  the five endpoints with `@netlify/blobs`, `config.server` and `send` all mocked. That last
   mock is why `send.ts` is a separate module: it is the only thing that touches the network.
 
 New logic belongs in one of the pure layers where it can be tested this way. If you find

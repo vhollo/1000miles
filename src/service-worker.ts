@@ -102,6 +102,19 @@ sw.addEventListener('push', (event) => {
 			const code = typeof data.code === 'string' && /^\d{4}$/.test(data.code) ? data.code : null;
 			const pid = typeof data.pid === 'string' ? data.pid.slice(0, 16) : 'x';
 
+			// A window may be open and watching. Hand the invitation straight over
+			// so it can offer to join without waiting for the notification to be
+			// tapped — a tap can't even be relied on while the app is in front.
+			if (code) {
+				for (const client of await sw.clients.matchAll({
+					type: 'window',
+					includeUncontrolled: true
+				})) {
+					if (new URL(client.url).origin !== location.origin) continue;
+					client.postMessage({ type: 'MB_INVITE', code, from, tap: false });
+				}
+			}
+
 			await sw.registration.showNotification(`${from} wants to play`, {
 				body: code ? 'Tap to join the game.' : 'Open Mille Bornes to join.',
 				icon: '/icons/icon-192.png',
@@ -135,7 +148,9 @@ sw.addEventListener('notificationclick', (event) => {
 			for (const client of windows) {
 				if (new URL(client.url).origin !== location.origin) continue;
 				await client.focus();
-				client.postMessage({ type: 'MB_INVITE', code: data.code, from: data.from });
+				// `tap: true` says the person chose this, so the page may join
+				// straight away rather than asking again.
+				client.postMessage({ type: 'MB_INVITE', code: data.code, from: data.from, tap: true });
 				return;
 			}
 			await sw.clients.openWindow(data.url ?? '/online');

@@ -164,6 +164,37 @@ export async function sendInvite(token: string, code: string): Promise<InviteRes
 	}
 }
 
+/**
+ * Which partners already have a room open for us, keyed by the token we minted
+ * for them. Empty when nothing is waiting, and also whenever the lookup fails:
+ * the room code always remains as a fallback, so this never blocks anything.
+ */
+export async function fetchWaiting(tokens: string[]): Promise<Map<string, string>> {
+	const found = new Map<string, string>();
+	if (tokens.length === 0) return found;
+	try {
+		const res = await fetch('/api/push/waiting', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ tokens })
+		});
+		if (!res.ok) return found;
+		const { waiting } = (await res.json()) as {
+			waiting?: { token?: unknown; code?: unknown }[];
+		};
+		for (const entry of waiting ?? []) {
+			const token = entry?.token;
+			const code = entry?.code;
+			if (typeof token === 'string' && typeof code === 'string' && /^\d{4}$/.test(code)) {
+				found.set(token, code);
+			}
+		}
+	} catch {
+		/* offline, or push isn't configured — the room code still works */
+	}
+	return found;
+}
+
 async function serverKey(): Promise<string | null> {
 	try {
 		const res = await fetch('/api/push/key');

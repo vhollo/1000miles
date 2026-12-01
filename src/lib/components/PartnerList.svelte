@@ -4,8 +4,17 @@
 
 	let {
 		oninvite,
+		onjoin,
+		waiting = new Map(),
 		busyPeerId = null
-	}: { oninvite: (partner: Partner) => void; busyPeerId?: string | null } = $props();
+	}: {
+		oninvite: (partner: Partner) => void;
+		/** Called with the room code that partner already has open for us. */
+		onjoin: (partner: Partner, code: string) => void;
+		/** Partners with a room open for us right now: peerId → room code. */
+		waiting?: Map<string, string>;
+		busyPeerId?: string | null;
+	} = $props();
 
 	let confirming = $state<string | null>(null);
 
@@ -33,14 +42,24 @@
 					<p class="text-xs text-white/45">{lastPlayed(partner.lastPlayedAt)}</p>
 				</div>
 
-				<button
-					onclick={() => oninvite(partner)}
-					disabled={!partner.theirToken || busyPeerId !== null}
-					title={partner.theirToken ? undefined : "They haven't turned notifications on"}
-					class="rounded-xl border-2 border-green-400 bg-mb-green px-3 py-2 font-display text-sm font-black text-white shadow-[0_3px_0_#145a14] transition active:translate-y-0.5 active:shadow-none disabled:border-gray-500 disabled:bg-gray-500 disabled:shadow-none"
-				>
-					{busyPeerId === partner.peerId ? '…' : '🔔 Invite'}
-				</button>
+				{#if waiting.has(partner.peerId)}
+					<button
+						onclick={() => onjoin(partner, waiting.get(partner.peerId)!)}
+						disabled={busyPeerId !== null}
+						class="rounded-xl border-2 border-amber-300 bg-amber-400 px-3 py-2 font-display text-sm font-black text-asphalt shadow-[0_3px_0_#a16207] transition active:translate-y-0.5 active:shadow-none disabled:border-gray-500 disabled:bg-gray-500 disabled:shadow-none"
+					>
+						{busyPeerId === partner.peerId ? '…' : '▶ Join'}
+					</button>
+				{:else}
+					<button
+						onclick={() => oninvite(partner)}
+						disabled={!partner.theirToken || busyPeerId !== null}
+						title={partner.theirToken ? undefined : "They haven't turned notifications on"}
+						class="rounded-xl border-2 border-green-400 bg-mb-green px-3 py-2 font-display text-sm font-black text-white shadow-[0_3px_0_#145a14] transition active:translate-y-0.5 active:shadow-none disabled:border-gray-500 disabled:bg-gray-500 disabled:shadow-none"
+					>
+						{busyPeerId === partner.peerId ? '…' : '🔔 Invite'}
+					</button>
+				{/if}
 				<button
 					onclick={() => (confirming = confirming === partner.peerId ? null : partner.peerId)}
 					aria-label="Remove {partner.name}"
@@ -50,7 +69,11 @@
 				</button>
 			</div>
 
-			{#if !partner.theirToken}
+			{#if waiting.has(partner.peerId)}
+				<p class="mt-2 text-xs font-semibold text-amber-200/90">
+					{partner.name} has a table open for you — no code needed.
+				</p>
+			{:else if !partner.theirToken}
 				<p class="mt-2 text-xs text-white/45">
 					{partner.name} hasn't turned notifications on, so you'll have to share a room code.
 				</p>

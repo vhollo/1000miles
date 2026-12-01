@@ -40,7 +40,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	}
 
 	// 2. There must be a live room behind the code.
-	if (!(await getRoom(code))) {
+	const room = await getRoom(code);
+	if (!room) {
 		return json({ error: 'that room is not open' }, { status: 400 });
 	}
 
@@ -86,7 +87,10 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ error: 'could not send the invite' }, { status: 502 });
 	}
 
-	await putToken(hash, { ...record, tx });
+	// Remember which room we announced. The notification may never be tapped —
+	// swiped away, or the phone was off — and this is what lets the invited
+	// device find the room on its own, with no code to read out.
+	await putToken(hash, { ...record, tx, pending: { code, at: now, roomAt: room.createdAt } });
 	await putDevice(record.did, { ...device, rx });
 	return json({ ok: true });
 };
