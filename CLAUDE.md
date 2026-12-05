@@ -525,6 +525,17 @@ for `/api/*`. No manual redirects are needed.
 the adapter's generated `_headers` instead of colliding with it: `/service-worker.js` must
 revalidate (or an installed app sits on an old build forever), and `/api/*` is `no-store`.
 
+That second rule does not reach the API responses on its own: a `[[headers]]` entry applies to
+what the CDN serves and does not override a header the `sveltekit-render` function has already
+set, so `/api/*` was arriving as `no-cache` in production. `src/hooks.server.ts` sets
+`cache-control: no-store` on every `/api/*` response, which is the directive an installed app
+needs — the host polls one unchanging `GET /api/signal?code=…` URL for minutes, and a stored
+copy of the room before anyone answered would stall pairing with no reload to clear it; SDP
+blobs also carry both players' IP addresses and `/api/ice` carries TURN credentials, neither of
+which should be written to the browser's HTTP cache. Add an endpoint under `/api/` and it is
+covered without doing anything. The service worker's own refusal to cache `/api/` is separate
+and still required, because the Cache Storage API ignores `cache-control`.
+
 Environment variables (all optional — the app degrades rather than breaking):
 
 | Variable | Effect when unset |

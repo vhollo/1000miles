@@ -17,8 +17,11 @@
   [headers.values]
     cache-control = "public, max-age=0, must-revalidate"
 
-# Signalling, ICE and push are live state. The service worker already refuses to
-# cache them; this stops any proxy in between from doing so either.
+# Signalling, ICE and push are live state. This rule covers anything served
+# under /api/ by the CDN, but it does NOT reach the `sveltekit-render`
+# function's own responses — which is all of these endpoints — because a header
+# the function sets wins. `src/hooks.server.ts` sets `no-store` on those, and
+# explains why that directive and not `no-cache`.
 [[headers]]
   for = "/api/*"
   [headers.values]
