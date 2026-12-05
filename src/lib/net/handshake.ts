@@ -18,16 +18,20 @@ export const HELLO_GRACE_MS = 3000;
 export interface Hello {
 	peerId: string;
 	name: string;
+	/** The match this peer thinks it is in; absent on a first pairing. */
+	sid?: string;
 }
 
 /**
  * Read an incoming `hello`, or reject it. Names arrive from another device, so
  * they are cleaned here rather than trusted.
  */
-export function readHello(msg: { peerId?: unknown; name?: unknown }): Hello | null {
+export function readHello(msg: { peerId?: unknown; name?: unknown; sid?: unknown }): Hello | null {
 	const peerId = msg.peerId;
 	if (typeof peerId !== 'string' || !peerId || peerId.length > 64) return null;
-	return { peerId, name: cleanName(msg.name) };
+	const sid = msg.sid;
+	const match = typeof sid === 'string' && sid.length > 0 && sid.length <= 64 ? sid : undefined;
+	return { peerId, name: cleanName(msg.name), ...(match ? { sid: match } : {}) };
 }
 
 /**

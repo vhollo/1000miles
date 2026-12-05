@@ -4,7 +4,8 @@
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
 	import Board from '$lib/components/Board.svelte';
-	import { game } from '$lib/stores/game.svelte';
+	import LinkDot from '$lib/components/LinkDot.svelte';
+	import { game, savedOnlineSession } from '$lib/stores/game.svelte';
 	import type { PlayerIndex } from '$lib/game/state';
 
 	let ready = $state(false);
@@ -25,18 +26,21 @@
 		document.addEventListener('visibilitychange', onVisibilityChange);
 
 		// Online guests may arrive a beat before the first state broadcast.
-		if (game.state || game.isOnline) {
+		if (game.state || game.isOnline) ready = true;
+		else if (savedOnlineSession()) {
+			// The page was reloaded in the middle of an online match. The match
+			// and the room it was played in are both still on this device, so
+			// put the board back up and rebuild the connection underneath it.
 			ready = true;
-			return;
-		}
-		if (game.resume()) {
-			ready = true;
-			return;
-		}
-		goto(`${base}/`);
+			void game.resumeOnline();
+		} else if (game.resume()) ready = true;
+		else goto(`${base}/`);
 
+		// One cleanup for every path: the wake lock has to be released and the
+		// listener dropped whether or not there was a game to show.
 		return () => {
 			wakeLock?.release().catch(() => {});
+			wakeLock = null;
 			document.removeEventListener('visibilitychange', onVisibilityChange);
 		};
 	});
@@ -64,6 +68,9 @@
 	}
 
 	const label = $derived(game.isOnline ? 'Online' : game.mode === '1p' ? 'Solo' : '2 Player');
+
+	/** The other player's name, for the panel shown once a session has ended. */
+	const opponentName = $derived(game.state?.players[game.seat === 0 ? 1 : 0].name ?? 'They');
 </script>
 
 <svelte:head>
@@ -84,9 +91,7 @@
 					class="flex items-center justify-center gap-1.5 font-display text-sm font-extrabold text-white/70"
 				>
 					{#if game.isOnline}
-						<span
-							class="h-2 w-2 rounded-full {game.connected ? 'bg-emerald-400' : 'bg-rose-400'}"
-						></span>
+						<LinkDot />
 					{/if}
 					{label}{#if game.state}
 						· Hand {game.state.hand}{/if}
@@ -137,12 +142,33 @@
 				</div>
 			{/if}
 
-			{#if game.isOnline && !game.connected && game.state}
+			{#if game.isOnline && (game.netPhase === 'stale' || game.rebuilding) && game.state}
+				<!-- The connection is being repaired — either a blip on the same path, or
+				     a whole new connection through the room the two players met in. The
+				     table stays visible and playable either way: a move made now is held
+				     and sent as soon as there is a path to send it on. -->
+				<div class="pointer-events-none absolute inset-x-0 top-0 z-40 flex justify-center px-4 pt-2">
+					<div
+						class="flex items-center gap-2 rounded-full bg-amber-400/95 px-4 py-2 font-display text-sm font-black text-asphalt shadow-[0_3px_0_rgba(0,0,0,0.25)]"
+					>
+						<span class="h-2.5 w-2.5 animate-ping rounded-full bg-asphalt/70"></span>
+						{game.holdingMove ? 'Reconnecting — your move is waiting' : 'Reconnecting…'}
+					</div>
+				</div>
+			{/if}
+
+			{#if game.isOnline && game.netPhase === 'lost' && game.state}
 				<div class="absolute inset-0 z-40 grid place-items-center bg-felt/95 backdrop-blur-md">
-					<div class="text-center">
-						<div class="mb-3 text-5xl">🔌</div>
-						<h2 class="font-display text-2xl font-extrabold text-white">Opponent disconnected</h2>
-						<p class="mt-1 text-sm text-white/60">The connection to the other player was lost.</p>
+					<div class="max-w-xs text-center">
+						<div class="mb-3 text-5xl">{game.peerLeft ? '👋' : '🔌'}</div>
+						<h2 class="font-display text-2xl font-extrabold text-white">
+							{game.peerLeft ? `${opponentName} left the table` : 'Connection lost'}
+						</h2>
+						<p class="mt-1 text-sm text-white/60">
+							{game.peerLeft
+								? 'They closed the game on their device.'
+								: 'The connection to the other player could not be repaired.'}
+						</p>
 						<button
 							onclick={quit}
 							class="mt-6 rounded-xl border-2 border-blue-400 bg-mb-blue px-8 py-4 font-display text-lg font-black text-white

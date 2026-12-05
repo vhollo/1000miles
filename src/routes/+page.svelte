@@ -2,13 +2,21 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
-	import { game, hasSavedGame } from '$lib/stores/game.svelte';
+	import { game, hasSavedGame, savedOnlineSession } from '$lib/stores/game.svelte';
 	import { partners } from '$lib/partners/store.svelte';
 	import InstallButton from '$lib/components/InstallButton.svelte';
+	import type { SavedSession } from '$lib/net/resume';
 
 	let saved = $state(false);
+	/**
+	 * An online match this device was in and can still go back to. Only offered
+	 * while the room the two players met in is alive (ten minutes), because that
+	 * room is the only way back to each other.
+	 */
+	let onlineSaved = $state<SavedSession | null>(null);
 	onMount(() => {
 		saved = hasSavedGame();
+		onlineSaved = savedOnlineSession();
 		partners.load();
 	});
 
@@ -19,6 +27,15 @@
 	function resume() {
 		if (game.resume()) goto(`${base}/play`);
 		else saved = false;
+	}
+	/**
+	 * Go back to the online match. The board goes up at once, showing the state
+	 * as this device last had it, while the connection is rebuilt underneath —
+	 * so navigating doesn't wait on the handshake.
+	 */
+	function rejoin() {
+		void game.resumeOnline();
+		goto(`${base}/play`);
 	}
 </script>
 
@@ -50,6 +67,18 @@
 
 	<!-- Action buttons -->
 	<div class="relative mt-6 flex w-full flex-col gap-3">
+		{#if onlineSaved}
+			<button
+				onclick={rejoin}
+				class="flex flex-col items-center rounded-xl border-2 border-emerald-300 bg-emerald-400 px-5 py-3 font-display text-lg font-black text-asphalt
+					shadow-[0_5px_0_#047857] transition active:translate-y-1 active:shadow-none"
+			>
+				<span>🛰️ Rejoin {onlineSaved.peerName || 'the other player'}</span>
+				<span class="text-[0.6rem] font-bold uppercase tracking-widest text-asphalt/60">
+					Online match still open
+				</span>
+			</button>
+		{/if}
 		{#if saved}
 			<button
 				onclick={resume}

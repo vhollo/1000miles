@@ -21,7 +21,8 @@ vi.mock('@netlify/blobs', () => ({
 	})
 }));
 
-import { GET, POST, PUT } from '../../routes/api/signal/+server';
+import { DELETE, GET, POST, PUT } from '../../routes/api/signal/+server';
+import { MAX_SDP_CHARS } from './room-store.server';
 
 // Minimal RequestEvent shim — the handlers only touch `request` and `url`.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -74,5 +75,42 @@ describe('signal endpoint', () => {
 	it('rejects bad input', async () => {
 		expect((await POST(ev({ body: {} }))).status).toBe(400); // no offer
 		expect((await GET(ev({}))).status).toBe(400); // no code
+	});
+
+	it('refuses a blob far larger than any SDP', async () => {
+		const huge = 'x'.repeat(MAX_SDP_CHARS + 1);
+		expect((await POST(ev({ body: { offer: huge } }))).status).toBe(413);
+
+		const { code } = await (await POST(ev({ body: { offer: 'OFF' } }))).json();
+		expect((await PUT(ev({ code, body: { answer: huge } }))).status).toBe(413);
+	});
+
+	it('re-offers into the same room: new offer, no stale answer, next rev', async () => {
+		const created = await (await POST(ev({ body: { offer: 'OFF1' } }))).json();
+		const code = created.code;
+		expect(created.rev).toBe(1);
+		await PUT(ev({ code, body: { answer: 'ANS1' } }));
+
+		// The host's connection broke; it publishes a fresh offer in the room
+		// it already has. The answer to the old offer is no use against it.
+		const again = await (await POST(ev({ code, body: { offer: 'OFF2' } }))).json();
+		expect(again.code).toBe(code);
+		expect(again.rev).toBe(2);
+		expect(again.createdAt).toBe(created.createdAt); // the same room, not a new one
+
+		const room = await (await GET(ev({ code }))).json();
+		expect(room.offer).toBe('OFF2');
+		expect(room.answer).toBeNull();
+		expect(room.rev).toBe(2);
+	});
+
+	it('404s a re-offer to a room that has gone', async () => {
+		expect((await POST(ev({ code: '0000', body: { offer: 'OFF' } }))).status).toBe(404);
+	});
+
+	it('lets the host give the room up early', async () => {
+		const { code } = await (await POST(ev({ body: { offer: 'OFF' } }))).json();
+		expect((await DELETE(ev({ code }))).status).toBe(200);
+		expect((await GET(ev({ code }))).status).toBe(404);
 	});
 });

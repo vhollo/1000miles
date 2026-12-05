@@ -13,25 +13,57 @@ import type { Card } from '$lib/game/cards';
 import type { GameState, Move, PlayerIndex } from '$lib/game/state';
 import { createGuest, createHost } from '$lib/net/peer';
 import { extractCode } from '$lib/net/codec';
-import { createRoom, fetchAnswer, fetchOffer, postAnswer, type Room } from '$lib/net/signal';
+import {
+	ROOM_TTL_MS,
+	answerPollDelay,
+	closeRoom,
+	createRoom,
+	fetchAnswer,
+	fetchRoom,
+	postAnswer,
+	reoffer,
+	type Room
+} from '$lib/net/signal';
+import { hasRelay, iceServers } from '$lib/net/ice';
+import {
+	afterFailure,
+	clearSession,
+	isResume,
+	loadSession,
+	newSid,
+	saveSession,
+	type SavedSession
+} from '$lib/net/resume';
 import { redactFor } from '$lib/net/redact';
 import { GUEST_SEAT, HOST_SEAT, hostApplyGuestMove } from '$lib/net/session';
 import type { Transport } from '$lib/net/transport';
 import type { NetMessage } from '$lib/net/protocol';
 import { HELLO_GRACE_MS, readHello, settleNames, type Hello } from '$lib/net/handshake';
+import { liveness } from '$lib/net/liveness';
 
 const STORAGE_KEY = 'millebornes:save:v1';
 const AI_DELAY = 750; // ms between AI moves, so the table is readable
 /** Names used before the peers have introduced themselves. */
 const ONLINE_NAMES: [string, string] = ['Host', 'Guest'];
-/** How long a host watching a room code on screen waits for someone to join. */
-const WATCH_MS = 180_000;
-/** Poll briskly for this long, then ease off. */
-const EAGER_POLL_MS = 60_000;
-const POLL_FAST_MS = 1500;
-const POLL_SLOW_MS = 5000;
+/** How often the heartbeat loop looks at the clock. */
+const HEART_TICK_MS = 2500;
+/** A handshake this slow is worth mentioning, but not yet worth giving up on. */
+const SLOW_CONNECT_MS = 8000;
+/** A handshake this slow has failed. */
+const CONNECT_TIMEOUT_MS = 20_000;
+/** How many times a broken connection may be rebuilt before we stop trying. */
+const MAX_REJOIN_TRIES = 5;
 
 export type Role = 'host' | 'guest' | null;
+
+/**
+ * Where the connection stands.
+ *
+ * `stale` is the one that matters: the path has gone but may well come back, so
+ * the table stays on screen and a move made meanwhile is held rather than
+ * dropped. Only `lost` is final.
+ */
+export type NetPhase = 'offline' | 'connecting' | 'live' | 'stale' | 'rejoining' | 'lost';
 
 /**
  * Reactive wrapper around the pure engine. Owns persistence + the AI auto-play
@@ -46,8 +78,14 @@ export class GameStore {
 	/* online */
 	role = $state<Role>(null);
 	seat = $state<PlayerIndex>(0);
-	connected = $state(false);
+	netPhase = $state<NetPhase>('offline');
 	netError = $state<string | null>(null);
+	/** Something worth saying while we are still waiting — not yet an error. */
+	netNotice = $state<string | null>(null);
+	/** True when the thing that failed is worth simply trying again. */
+	canRetry = $state(false);
+	/** The peer said goodbye, rather than the connection breaking under them. */
+	peerLeft = $state(false);
 	/** Who is on the other end, once they have said hello. */
 	peer = $state<Hello | null>(null);
 	/** True once the board names are decided — with or without a greeting. */
@@ -68,6 +106,29 @@ export class GameStore {
 	#acceptAnswer: ((code: string) => Promise<void>) | null = null;
 	#helloTimer: ReturnType<typeof setTimeout> | null = null;
 
+	/* liveness */
+	#heart: ReturnType<typeof setInterval> | null = null;
+	/** When we last heard anything at all from the peer. */
+	#lastRx = 0;
+	/** Has this peer ever answered a ping? (An older build never will.) */
+	#pongSeen = false;
+	#pingN = 0;
+	/** A move made while the path was down, waiting to be sent. */
+	#held = $state<Move | null>(null);
+
+	/* the match, as opposed to the connection carrying it */
+	/** This match's own id. Minted by the host; never leaves the channel. */
+	#sid: string | null = null;
+	/** The room the two of them met in — and where they meet again. */
+	#room: Room | null = null;
+	/** Host: has the peer on this connection proved it belongs to this match? */
+	#peerVerified = false;
+	/** Has any connection of this session ever opened? Decides the relay retry. */
+	#everOpen = false;
+	#rejoinTries = 0;
+	/** Dropped when the heartbeat stops, so our own suspension isn't blamed on the peer. */
+	#onVisible: (() => void) | null = null;
+
 	/* ---- queries ---- */
 
 	get mode(): '1p' | '2p' | null {
@@ -76,6 +137,24 @@ export class GameStore {
 
 	get isOnline(): boolean {
 		return this.role !== null;
+	}
+
+	/**
+	 * Is there a peer on the other end? True through a blip as well: `stale` is
+	 * a connection being repaired, not a connection that has gone.
+	 */
+	get connected(): boolean {
+		return this.netPhase === 'live' || this.netPhase === 'stale';
+	}
+
+	/** A move of ours is waiting for the path to come back. */
+	get holdingMove(): boolean {
+		return this.#held !== null;
+	}
+
+	/** A match in progress whose connection is being rebuilt. */
+	get rebuilding(): boolean {
+		return this.netPhase === 'rejoining' || (this.netPhase === 'connecting' && this.started);
 	}
 
 	/** Whose input is expected (the defender during a Coup Fourré). */
@@ -147,8 +226,15 @@ export class GameStore {
 		if (!this.state) return;
 
 		if (this.role === 'guest') {
-			// Thin remote: only send on our turn; the host is authoritative.
-			if (!this.connected || activePlayer(this.state) !== this.seat) return;
+			// Thin remote: only play on our turn; the host is authoritative.
+			if (activePlayer(this.state) !== this.seat) return;
+			// Mid-blip the channel still accepts frames, but nothing is getting
+			// through. Hold the move and send it when the path is back, rather
+			// than dropping it and leaving the player tapping a dead card.
+			if (this.netPhase !== 'live') {
+				if (this.netPhase === 'stale' || this.rebuilding) this.#held = move;
+				return;
+			}
 			this.#transport?.send({ t: 'move', move });
 			return;
 		}
@@ -211,8 +297,8 @@ export class GameStore {
 
 	/** Host: build the channel + offer code to share with the guest. */
 	async beginHost(): Promise<string> {
-		const iceServers = await fetchIceServers();
-		const { transport, offerCode } = await createHost(iceServers);
+		const servers = await iceServers();
+		const { transport, offerCode } = await createHost(servers);
 		this.#acceptAnswer = (code) => transport.accept(code);
 		this.#attach('host', transport);
 		return offerCode;
@@ -226,8 +312,8 @@ export class GameStore {
 
 	/** Guest: consume the host's offer and return an answer code to send back. */
 	async beginGuest(offerCode: string): Promise<string> {
-		const iceServers = await fetchIceServers();
-		const { transport, answerCode } = await createGuest(extractCode(offerCode), iceServers);
+		const servers = await iceServers();
+		const { transport, answerCode } = await createGuest(extractCode(offerCode), servers);
 		this.#attach('guest', transport);
 		return answerCode;
 	}
@@ -242,18 +328,19 @@ export class GameStore {
 	/**
 	 * Host: publish an offer, get a room code, and poll for the guest's answer.
 	 *
-	 * `waitForRoomLife` keeps polling for as long as the room is actually
-	 * joinable. That matters for a pushed invite, which may well be tapped
-	 * minutes later; someone watching a room code on screen would rather be
-	 * told sooner that nobody came.
+	 * The watch runs for exactly as long as the room is joinable. A shorter
+	 * window used to mean a table that had stopped listening while still
+	 * telling the player how many minutes it had left — and a pushed invite,
+	 * which may well be tapped minutes later, arriving at nobody.
 	 */
-	async hostRoom(opts: { waitForRoomLife?: boolean } = {}): Promise<Room> {
-		const iceServers = await fetchIceServers();
-		const { transport, offerCode } = await createHost(iceServers);
+	async hostRoom(): Promise<Room> {
+		const servers = await iceServers();
+		const { transport, offerCode } = await createHost(servers);
 		this.#acceptAnswer = (code) => transport.accept(code);
 		this.#attach('host', transport);
 		const room = await createRoom(offerCode);
-		this.#pollForAnswer(room, opts.waitForRoomLife ? room.expiresAt - Date.now() : WATCH_MS);
+		this.#room = room;
+		this.#pollForAnswer(room, room.expiresAt - Date.now());
 		return room;
 	}
 
@@ -277,44 +364,146 @@ export class GameStore {
 
 	/** Guest: fetch the host's offer for a code and send back the answer. */
 	async joinRoom(code: string): Promise<void> {
-		const iceServers = await fetchIceServers();
-		const offer = await fetchOffer(code.trim());
-		const { transport, answerCode } = await createGuest(offer, iceServers);
+		const trimmed = code.trim();
+		const servers = await iceServers();
+		const room = await fetchRoom(trimmed);
+		if (!room?.offer) throw new Error('Room not found');
+		const { transport, answerCode } = await createGuest(room.offer, servers);
+		// Remember which room, and which generation of its offer: both are what
+		// let this guest find the host again if the connection breaks.
+		this.#room = {
+			code: trimmed,
+			createdAt: room.createdAt,
+			expiresAt: room.createdAt + ROOM_TTL_MS,
+			rev: room.rev
+		};
 		this.#attach('guest', transport);
-		await postAnswer(code.trim(), answerCode);
+		await postAnswer(trimmed, answerCode);
 		this.#watchConnect();
+	}
+
+	/**
+	 * Go back to a match this device was in: after a reload, after the app was
+	 * closed, or after the connection was given up on. The record is only
+	 * offered while the room the two of them met in is still alive, because
+	 * that room is the only way back to each other.
+	 */
+	async resumeOnline(): Promise<boolean> {
+		const rec = savedOnlineSession();
+		if (!rec) return false;
+		this.#cancelAI();
+		this.#gen++;
+		this.role = rec.role;
+		this.seat = rec.seat;
+		this.#sid = rec.sid;
+		this.#room = {
+			code: rec.code,
+			createdAt: rec.roomAt,
+			expiresAt: rec.roomAt + ROOM_TTL_MS,
+			rev: rec.rev
+		};
+		this.state = migrateState(rec.state);
+		this.peer = { peerId: rec.peerId, name: rec.peerName };
+		this.namesSettled = true;
+		this.started = true;
+		this.peerLeft = false;
+		this.netError = null;
+		this.#rejoinTries = 0;
+		await this.#rejoin();
+		return true;
 	}
 
 	/* ---- internals ---- */
 
-	#attach(role: 'host' | 'guest', transport: Transport): void {
-		this.#cancelAI();
-		this.#gen++;
+	/**
+	 * Bind a transport to this store. Two independent questions, because a
+	 * second connection can be either kind of second chance:
+	 *
+	 * `carryMatch` is the whole of Stage 2: with it set, the match (its `sid`,
+	 * its state, the fact that it has started) outlives the connection that was
+	 * carrying it, and only the connection-level fields start again.
+	 *
+	 * `rebuild` says this transport replaces one that has just died, whether or
+	 * not there is a match to carry. The caller has already cancelled what the
+	 * dead connection left behind and said in `netNotice` what it is doing, so
+	 * neither is done again here — bumping the generation a second time would
+	 * cancel the very rebuild being attached.
+	 */
+	#attach(
+		role: 'host' | 'guest',
+		transport: Transport,
+		opts: { carryMatch?: boolean; rebuild?: boolean } = {}
+	): void {
+		const { carryMatch = false, rebuild = carryMatch } = opts;
+		if (!rebuild) {
+			this.#cancelAI();
+			this.#gen++;
+			this.#rejoinTries = 0;
+			// Nothing is known yet about whether this pair can reach each other
+			// directly, which is what the relay retry asks about.
+			this.#everOpen = false;
+		}
 		this.role = role;
 		this.seat = role === 'host' ? HOST_SEAT : GUEST_SEAT;
-		this.connected = transport.open;
+		this.netPhase = transport.open ? 'live' : rebuild ? 'rejoining' : 'connecting';
 		this.netError = null;
-		this.peer = null;
-		this.namesSettled = false;
-		this.peerReady = false;
-		this.started = false;
-		this.peerToken = null;
+		if (!rebuild) this.netNotice = null;
+		this.canRetry = false;
+		this.#pongSeen = false;
+		this.#peerVerified = false;
 		this.#transport = transport;
 
+		if (!carryMatch) {
+			this.#held = null;
+			this.peerLeft = false;
+			this.peer = null;
+			this.namesSettled = false;
+			this.peerReady = false;
+			this.started = false;
+			this.peerToken = null;
+			// The host owns the match, so it names it. The guest adopts the name
+			// from the greeting, and from then on both can prove which match
+			// they mean when they meet again.
+			this.#sid = role === 'host' ? newSid() : null;
+		}
+
 		transport.onopen = () => {
-			this.connected = true;
+			this.netPhase = 'live';
+			this.netNotice = null;
+			this.#everOpen = true;
+			this.#rejoinTries = 0;
 			this.#sayHello();
+			this.#startHeart();
 		};
+		// The path has gone, but ICE may yet find another one — hold the table.
+		transport.onstale = () => {
+			if (this.netPhase === 'live') this.netPhase = 'stale';
+		};
+		transport.onlive = () => {
+			this.netPhase = 'live';
+			this.#rejoinTries = 0;
+			this.#backOnline();
+		};
+		// A match with a room behind it is not over just because this
+		// connection is: both sides can meet in that room again, and a move the
+		// player has already made waits for the new one. `afterFailure` holds
+		// the whole rule, including which failures are not worth a second try.
 		transport.onclose = () => {
-			this.connected = false;
+			this.#stopHeart();
+			if (this.#afterFailure('closed') === 'rebuild') void this.#rejoin();
+			else this.#endSession();
 		};
 		transport.onmessage = (msg) => this.#handleNet(msg);
 
 		// The host deals only once it knows what to call both players — see
 		// `#settleNames`. Until then there is no game, which is what the lobby
-		// screen covers.
-		this.state = null;
-		if (transport.open) this.#sayHello();
+		// screen covers. On a resume the game is already in hand.
+		if (!carryMatch) this.state = null;
+		if (transport.open) {
+			this.#everOpen = true;
+			this.#sayHello();
+			this.#startHeart();
+		}
 	}
 
 	/** Introduce ourselves, and bound how long we wait to hear back. */
@@ -324,13 +513,45 @@ export class GameStore {
 			t: 'hello',
 			proto: 1,
 			peerId: this.identity.peerId,
-			name: this.identity.name
+			name: this.identity.name,
+			...(this.#sid ? { sid: this.#sid } : {})
 		});
 		if (this.#helloTimer) clearTimeout(this.#helloTimer);
 		this.#helloTimer = setTimeout(() => {
 			// Nothing came back: the peer is on a build from before `hello` existed.
 			if (gen === this.#gen && !this.namesSettled) this.#settleNames();
 		}, HELLO_GRACE_MS);
+	}
+
+	/**
+	 * A greeting arrived. On a first pairing it settles the names; in a match
+	 * already under way it decides whether this is our opponent coming back.
+	 */
+	#onHello(hello: Hello): void {
+		const mine = this.#sid;
+		const resuming = this.started && !!this.state;
+
+		if (resuming) {
+			// Only the peer that was in this match may re-enter it. Anyone else
+			// is someone who guessed a four-digit code, and must not be dealt a
+			// new game over the top of the one in progress.
+			if (!isResume(mine, hello.sid)) {
+				this.#dropStranger();
+				return;
+			}
+			this.peer = hello;
+			this.#peerVerified = true;
+			this.netPhase = 'live';
+			// The whole state is its own resync, so one broadcast settles it.
+			if (this.role === 'host') this.#broadcast();
+			this.#backOnline();
+			return;
+		}
+
+		this.peer = hello;
+		// The guest adopts the host's name for this match.
+		if (this.role === 'guest' && hello.sid) this.#sid = hello.sid;
+		this.#settleNames();
 	}
 
 	/**
@@ -357,9 +578,13 @@ export class GameStore {
 	}
 
 	#handleNet(msg: NetMessage): void {
+		this.#noteRx();
 		switch (msg.t) {
 			case 'state':
-				if (this.role === 'guest') this.state = migrateState(msg.state);
+				if (this.role === 'guest') {
+					this.state = migrateState(msg.state);
+					this.#persistOnline();
+				}
 				break;
 			case 'move':
 				if (this.role === 'host' && this.state) {
@@ -377,13 +602,17 @@ export class GameStore {
 				if (this.role === 'host') this.rematch();
 				break;
 			case 'bye':
-				this.connected = false;
+				// They left on purpose; that is not a connection to repair, and
+				// there is no match left to offer to go back to.
+				this.peerLeft = true;
+				this.netPhase = 'lost';
+				this.#stopHeart();
+				this.#held = null;
+				if (browser) clearSession(localStorage);
 				break;
 			case 'hello': {
 				const hello = readHello(msg);
-				if (!hello) break;
-				this.peer = hello;
-				this.#settleNames();
+				if (hello) this.#onHello(hello);
 				break;
 			}
 			case 'ready':
@@ -398,10 +627,95 @@ export class GameStore {
 				// knowing where partner records live.
 				if (typeof msg.token === 'string') this.peerToken = msg.token;
 				break;
+			case 'ping':
+				this.#transport?.send({ t: 'pong', n: msg.n });
+				break;
+			case 'pong':
+				// Proof that this peer knows the heartbeat, so from here on its
+				// silence means something (see `liveness`).
+				this.#pongSeen = true;
+				break;
+		}
+	}
+
+	/* ---- liveness ---- */
+
+	/**
+	 * Keep the heartbeat running: ping when the channel has gone quiet, and
+	 * call it stale when a peer that does answer pings has stopped doing so.
+	 * Giving up is the transport's decision, not this loop's.
+	 */
+	#startHeart(): void {
+		this.#stopHeart();
+		const gen = this.#gen;
+		this.#lastRx = Date.now();
+		const timer = setInterval(() => {
+			if (gen !== this.#gen) {
+				clearInterval(timer);
+				return;
+			}
+			if (this.netPhase !== 'live' && this.netPhase !== 'stale') return;
+			const { ping, stale } = liveness(Date.now(), this.#lastRx, this.#pongSeen);
+			// Reported, not sentenced: a peer that has gone quiet shows as
+			// "reconnecting" and nothing more. Ending a session stays with ICE,
+			// which has its own consent checks — otherwise a phone that spent
+			// half a minute in a pocket would come back to a dead match.
+			if (stale && this.netPhase === 'live') this.netPhase = 'stale';
+			if (ping) this.#transport?.send({ t: 'ping', n: ++this.#pingN });
+		}, HEART_TICK_MS);
+		this.#heart = timer;
+
+		// Our own tab being suspended looks exactly like silence from the peer.
+		// Start the clock again on the way back rather than blaming them.
+		if (browser) {
+			this.#onVisible = () => {
+				if (document.visibilityState === 'visible') this.#lastRx = Date.now();
+			};
+			document.addEventListener('visibilitychange', this.#onVisible);
+		}
+	}
+
+	#stopHeart(): void {
+		if (this.#heart) {
+			clearInterval(this.#heart);
+			this.#heart = null;
+		}
+		if (this.#onVisible && browser) {
+			document.removeEventListener('visibilitychange', this.#onVisible);
+			this.#onVisible = null;
+		}
+	}
+
+	/** Anything arriving at all is proof of life. */
+	#noteRx(): void {
+		this.#lastRx = Date.now();
+		if (this.netPhase === 'stale') {
+			this.netPhase = 'live';
+			this.#transport?.live?.();
+			this.#backOnline();
+		}
+	}
+
+	/**
+	 * The path is back. The host re-sends the state, because a broadcast may
+	 * have been lost while it was down and a whole state is its own resync; the
+	 * guest sends the move it was holding, if it is still that guest's turn.
+	 */
+	#backOnline(): void {
+		this.netNotice = null;
+		if (this.role === 'host') {
+			this.#broadcast();
+			return;
+		}
+		const held = this.#held;
+		this.#held = null;
+		if (held && this.state && activePlayer(this.state) === this.seat) {
+			this.#transport?.send({ t: 'move', move: held });
 		}
 	}
 
 	#broadcast(): void {
+		this.#persistOnline();
 		if (this.role === 'host' && this.#transport && this.state) {
 			// `state` is a reactive proxy; snapshot it to a plain object first so
 			// `redactFor`'s structuredClone (and the JSON sent over the wire) work.
@@ -413,24 +727,42 @@ export class GameStore {
 	/**
 	 * Host: poll the room until the guest's answer arrives, then complete.
 	 *
-	 * Brisk at first, when someone is most likely staring at the screen, then
-	 * slower — a long wait for a pushed invite shouldn't mean hundreds of
-	 * requests.
+	 * The cadence comes from `answerPollDelay`, and a tab coming back to the
+	 * foreground reads the room immediately rather than serving out whatever
+	 * long delay it was given while nobody was looking.
 	 */
 	#pollForAnswer(room: Room, budgetMs: number): void {
 		const gen = this.#gen;
 		const start = Date.now();
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let onVisible: (() => void) | null = null;
+
+		const done = () => {
+			if (timer) clearTimeout(timer);
+			timer = null;
+			if (onVisible && browser) document.removeEventListener('visibilitychange', onVisible);
+			onVisible = null;
+		};
+
 		const tick = async () => {
-			if (gen !== this.#gen || this.connected) return; // cancelled or done
+			if (gen !== this.#gen || this.connected) return done(); // cancelled or done
 			const waited = Date.now() - start;
 			if (waited > budgetMs) {
-				this.netError = 'No one joined in time. Start a new room.';
+				// Nobody is watching this room any more, so stop it being found
+				// — by a late joiner, or by the "has a partner opened a table?"
+				// lookup, which would otherwise go on offering it.
+				done();
+				void closeRoom(room.code);
+				this.#room = null;
+				this.netError = 'No one joined in time.';
+				this.canRetry = true;
 				return;
 			}
 			try {
 				const answer = await fetchAnswer(room.code);
-				if (gen !== this.#gen) return;
+				if (gen !== this.#gen) return done();
 				if (answer && this.#acceptAnswer) {
+					done();
 					await this.#acceptAnswer(answer);
 					this.#watchConnect();
 					return; // channel will open via onopen
@@ -438,19 +770,242 @@ export class GameStore {
 			} catch {
 				/* transient network hiccup — keep polling */
 			}
-			setTimeout(tick, waited < EAGER_POLL_MS ? POLL_FAST_MS : POLL_SLOW_MS);
+			timer = setTimeout(tick, answerPollDelay(waited, hiddenTab()));
 		};
-		setTimeout(tick, POLL_FAST_MS);
+
+		if (browser) {
+			onVisible = () => {
+				if (document.visibilityState !== 'visible') return;
+				if (timer) clearTimeout(timer);
+				timer = setTimeout(tick, 0);
+			};
+			document.addEventListener('visibilitychange', onVisible);
+		}
+		timer = setTimeout(tick, answerPollDelay(0, hiddenTab()));
 	}
 
-	/** Flag an error if the peer connection doesn't open shortly after the handshake. */
+	/**
+	 * Watch a handshake that is under way. Two stages: a note that it is taking
+	 * longer than usual, then a failure the player can act on — `canRetry` is
+	 * what puts a working "Try again" in front of them instead of a dead end.
+	 *
+	 * Failure is not the end while the room is still ours: we put a fresh offer
+	 * in it and wait again, whether a match was already running or the two have
+	 * yet to meet. That is what rescues a handshake whose answer arrived but
+	 * never connected — and, with a TURN server to hand, what gives the second
+	 * attempt a route the first one did not have.
+	 */
 	#watchConnect(): void {
 		const gen = this.#gen;
+		const stillWaiting = () => gen === this.#gen && this.isOnline && !this.connected;
 		setTimeout(() => {
-			if (gen === this.#gen && this.isOnline && !this.connected) {
-				this.netError = "Couldn't connect. Make sure both devices are online, then try again.";
+			if (stillWaiting()) this.netNotice = 'Still trying to reach the other device…';
+		}, SLOW_CONNECT_MS);
+		setTimeout(() => {
+			if (!stillWaiting()) return;
+			if (this.#afterFailure('timeout') === 'rebuild') {
+				void this.#rejoin();
+				return;
 			}
-		}, 20_000);
+			this.#giveUp("Couldn't connect. Make sure both devices are online, then try again.");
+		}, CONNECT_TIMEOUT_MS);
+	}
+
+	/* ---- picking the match up again ---- */
+
+	/** Is the room still ours, still alive, and not tried too many times? */
+	#roomStillOurs(): boolean {
+		return (
+			!!this.#room &&
+			this.#rejoinTries < MAX_REJOIN_TRIES &&
+			Date.now() < this.#room.createdAt + ROOM_TTL_MS
+		);
+	}
+
+	/** Is a match under way — dealt, in hand, and with an id to prove it by? */
+	#hasMatch(): boolean {
+		return !!this.#sid && !!this.state && this.started;
+	}
+
+	/** Is there a match to carry over into a second connection? */
+	#canRejoin(): boolean {
+		return this.#roomStillOurs() && this.#hasMatch();
+	}
+
+	/**
+	 * Is a connection that has stopped working worth replacing? The rule is in
+	 * `net/resume.ts`, where it can be read and tested on its own; this only
+	 * reads the store's side of it.
+	 */
+	#afterFailure(trigger: 'closed' | 'timeout'): 'rebuild' | 'stop' {
+		return afterFailure(trigger, {
+			peerLeft: this.peerLeft,
+			roomAlive: this.#roomStillOurs(),
+			hasMatch: this.#hasMatch(),
+			role: this.role
+		});
+	}
+
+	/**
+	 * Build a second connection for the same match, through the room the two
+	 * of them already share. The host publishes a fresh offer there; the guest
+	 * watches for it. Neither side touches the game state — the `sid` in the
+	 * greeting is what tells the other end this is the same match, and the
+	 * host's first broadcast afterwards is the resync.
+	 */
+	async #rejoin(): Promise<void> {
+		const room = this.#room;
+		if (!room) return this.#giveUp('That game has closed.');
+		const carryMatch = this.started && !!this.state && !!this.#sid;
+
+		this.#rejoinTries++;
+		this.#gen++; // nothing from the connection that died may land after this
+		const gen = this.#gen;
+		this.netPhase = 'rejoining';
+		this.netNotice = carryMatch
+			? 'Reconnecting to the other device…'
+			: this.#everOpen
+				? 'Waiting for them to come back…'
+				: 'Trying another route to the other device…';
+		this.#dropTransport();
+
+		try {
+			const servers = await iceServers();
+			if (gen !== this.#gen) return;
+
+			if (this.role === 'host') {
+				// A connection that never opened in the first place has nothing
+				// to suggest the direct route will work this time; a relay is
+				// the one thing that gets through a NAT that refuses to be
+				// traversed. Only worth asking for when there is a relay to use.
+				const relay = !this.#everOpen && hasRelay(servers);
+				const { transport, offerCode } = await createHost(servers, relay);
+				if (gen !== this.#gen) return transport.close();
+				this.#acceptAnswer = (code) => transport.accept(code);
+				this.#attach('host', transport, { carryMatch, rebuild: true });
+				const next = await reoffer(room.code, offerCode);
+				if (gen !== this.#gen) return;
+				this.#room = next;
+				this.#pollForAnswer(next, room.createdAt + ROOM_TTL_MS - Date.now());
+			} else {
+				this.#watchForNewOffer(gen, servers, room, carryMatch);
+			}
+		} catch {
+			this.#giveUp('Could not reach the other device.');
+		}
+	}
+
+	/**
+	 * Guest half of a rebuild: wait for the host to put a new offer in the room
+	 * — a higher `rev` in the same room — and answer that.
+	 */
+	#watchForNewOffer(
+		gen: number,
+		servers: RTCIceServer[],
+		known: Room,
+		carryMatch: boolean
+	): void {
+		const deadline = known.createdAt + ROOM_TTL_MS;
+		const start = Date.now();
+		const tick = async () => {
+			if (gen !== this.#gen || this.connected) return;
+			if (Date.now() > deadline) return this.#giveUp('That game has closed.');
+			try {
+				const room = await fetchRoom(known.code);
+				if (gen !== this.#gen) return;
+				if (!room) return this.#giveUp('That game has closed.');
+				// The same room (codes get recycled) with an offer we have not
+				// answered yet: that is the host coming back for us.
+				if (room.offer && room.rev > known.rev && room.createdAt === known.createdAt) {
+					const { transport, answerCode } = await createGuest(room.offer, servers);
+					if (gen !== this.#gen) return transport.close();
+					this.#room = {
+						code: known.code,
+						createdAt: room.createdAt,
+						expiresAt: room.createdAt + ROOM_TTL_MS,
+						rev: room.rev
+					};
+					this.#attach('guest', transport, { carryMatch, rebuild: true });
+					await postAnswer(known.code, answerCode);
+					this.#watchConnect();
+					return;
+				}
+			} catch {
+				/* transient network hiccup — keep watching */
+			}
+			setTimeout(tick, answerPollDelay(Date.now() - start, hiddenTab()));
+		};
+		void tick();
+	}
+
+	/**
+	 * Someone answered our room who is not the player we were with. Drop them
+	 * and put a fresh offer up — dealing a new game here would throw away a
+	 * match in progress on the say-so of whoever guessed four digits.
+	 */
+	#dropStranger(): void {
+		this.#dropTransport();
+		if (this.#canRejoin()) void this.#rejoin();
+		else this.#giveUp('Lost touch with the other player.');
+	}
+
+	/** Close the current transport without telling anyone: it is already gone. */
+	#dropTransport(): void {
+		const transport = this.#transport;
+		this.#transport = null;
+		this.#acceptAnswer = null;
+		this.#stopHeart();
+		if (!transport) return;
+		transport.onmessage = null;
+		transport.onopen = null;
+		transport.onclose = null;
+		transport.onstale = null;
+		transport.onlive = null;
+		try {
+			transport.close();
+		} catch {
+			/* already gone */
+		}
+	}
+
+	/**
+	 * This connection is over and nothing is being built in its place. The
+	 * table stays on screen; what is dropped is the move nobody can deliver.
+	 */
+	#endSession(): void {
+		this.#held = null;
+		this.netPhase = 'lost';
+	}
+
+	/** No way back: say so once, and stop trying. */
+	#giveUp(message: string): void {
+		this.#dropTransport();
+		this.netPhase = 'lost';
+		this.netNotice = null;
+		this.netError = message;
+		this.canRetry = true;
+	}
+
+	/**
+	 * Keep the match where a reload can find it. Only once it has actually
+	 * started and has a room behind it: without the room there is no way back,
+	 * so there would be nothing to offer.
+	 */
+	#persistOnline(): void {
+		if (!browser || !this.state || !this.started) return;
+		if (!this.#room || !this.#sid || !this.role) return;
+		saveSession(localStorage, {
+			sid: this.#sid,
+			role: this.role,
+			seat: this.seat,
+			code: this.#room.code,
+			roomAt: this.#room.createdAt,
+			rev: this.#room.rev,
+			state: $state.snapshot(this.state) as GameState,
+			peerId: this.peer?.peerId ?? '',
+			peerName: this.peer?.name ?? this.state.players[this.seat === 0 ? 1 : 0].name,
+			updatedAt: Date.now()
+		});
 	}
 
 	#resetOnline(): void {
@@ -467,10 +1022,25 @@ export class GameStore {
 			clearTimeout(this.#helloTimer);
 			this.#helloTimer = null;
 		}
+		this.#stopHeart();
+		this.#held = null;
+		this.#pongSeen = false;
 		this.#acceptAnswer = null;
+		// Leaving on purpose: give the room up rather than leaving a table
+		// nobody is at, and forget the match so nothing offers to resume it.
+		if (this.role === 'host' && this.#room) void closeRoom(this.#room.code);
+		if (browser) clearSession(localStorage);
+		this.#sid = null;
+		this.#room = null;
+		this.#peerVerified = false;
+		this.#everOpen = false;
+		this.#rejoinTries = 0;
 		this.role = null;
-		this.connected = false;
+		this.netPhase = 'offline';
 		this.netError = null;
+		this.netNotice = null;
+		this.canRetry = false;
+		this.peerLeft = false;
 		this.peer = null;
 		this.namesSettled = false;
 		this.peerReady = false;
@@ -512,29 +1082,16 @@ export class GameStore {
 	}
 }
 
+/** Is this tab in the background right now? Nobody is watching if so. */
+function hiddenTab(): boolean {
+	return browser && document.visibilityState === 'hidden';
+}
+
 /**
  * Backfill match fields on a state that may predate multi-hand matches
  * (an older localStorage save, or a peer running an older build), so the UI
  * never reads an undefined `matchScores`.
  */
-async function fetchIceServers(): Promise<RTCIceServer[]> {
-	// Direct pairing has to work with no internet at all. Offline, STUN/TURN
-	// are unreachable anyway and only make ICE gathering sit and wait, so skip
-	// them: the LAN host candidates are all two devices on one network need.
-	if (browser && !navigator.onLine) return [];
-	try {
-		// A captive portal answers slowly rather than failing, so cap the wait.
-		const res = await fetch('/api/ice', { signal: AbortSignal.timeout(2500) });
-		if (res.ok) {
-			const { iceServers } = (await res.json()) as { iceServers: RTCIceServer[] };
-			return iceServers;
-		}
-	} catch {
-		/* fall through */
-	}
-	return [{ urls: 'stun:stun.l.google.com:19302' }];
-}
-
 function migrateState(s: GameState): GameState {
 	if (typeof s.matchTarget !== 'number') s.matchTarget = 3000;
 	if (!Array.isArray(s.matchScores)) s.matchScores = [0, 0];
@@ -546,6 +1103,11 @@ function migrateState(s: GameState): GameState {
 }
 
 export const game = new GameStore();
+
+/** A match this device can still go back to, if there is one. */
+export function savedOnlineSession(): SavedSession | null {
+	return browser ? loadSession(localStorage) : null;
+}
 
 /** Is there a saved, still-in-progress offline hand to continue? */
 export function hasSavedGame(): boolean {

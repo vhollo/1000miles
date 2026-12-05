@@ -2,16 +2,12 @@
 	import { game } from '$lib/stores/game.svelte';
 	import { partners } from '$lib/partners/store.svelte';
 	import { pushSupported } from '$lib/push/client';
+	import LinkDot from './LinkDot.svelte';
 	import PushToggle from './PushToggle.svelte';
-
-	/** How long the host will wait for a guest who never says they're ready. */
-	const READY_GRACE_MS = 10_000;
 
 	let saving = $state(false);
 	let saved = $state(false);
 	let couldNotInvite = $state(false);
-	let ready = $state(false);
-	let waitedForReady = $state(false);
 
 	let peer = $derived(game.peer);
 	let known = $derived(peer ? partners.byPeerId(peer.peerId) : undefined);
@@ -22,9 +18,14 @@
 	// and nobody to invite later, so the lobby just gets out of the way.
 	let oldBuild = $derived(game.namesSettled && !peer);
 
+	/**
+	 * The guest is ready by virtue of being here: arriving in the lobby is the
+	 * whole of what the old "I'm ready" button said. The host's own button is
+	 * what starts the game, so there is only ever one tap between two people
+	 * and the deal.
+	 */
 	$effect(() => {
-		const timer = setTimeout(() => (waitedForReady = true), READY_GRACE_MS);
-		return () => clearTimeout(timer);
+		if (!isHost && game.connected) game.markReady();
 	});
 
 	// The peer handed us the right to invite them — store it against them.
@@ -54,11 +55,6 @@
 		saved = true;
 		saving = false;
 	}
-
-	function imReady() {
-		ready = true;
-		game.markReady();
-	}
 </script>
 
 <div class="flex flex-col gap-4">
@@ -71,8 +67,8 @@
 		<div
 			class="rounded-2xl border-2 border-white/20 bg-white/10 p-4 text-center backdrop-blur-sm shadow-[0_4px_24px_rgba(0,0,0,0.3)]"
 		>
-			<p class="font-display text-sm font-bold uppercase tracking-widest text-white/50">
-				Connected to
+			<p class="flex items-center justify-center">
+				<LinkDot label />
 			</p>
 			<p class="mt-1 font-display text-3xl font-black text-white">
 				{peer ? peer.name : 'your opponent'}
@@ -85,6 +81,23 @@
 				<p class="mt-2 text-sm text-white/60">Good to see them again 👋</p>
 			{/if}
 		</div>
+
+		<!-- The game first: nothing optional stands between two people and the deal. -->
+		{#if isHost}
+			<button
+				onclick={() => game.startOnline()}
+				class="rounded-xl border-2 border-blue-400 bg-mb-blue px-5 py-4 font-display text-lg font-black text-white shadow-[0_5px_0_#102f6e] transition active:translate-y-1 active:shadow-none"
+			>
+				▶ Start the game
+			</button>
+		{:else}
+			<div class="flex items-center justify-center gap-2 text-white/50">
+				<span class="h-3 w-3 animate-ping rounded-full bg-amber-400"></span>
+				<span class="font-display font-bold">
+					Waiting for {peer?.name ?? 'the host'} to start…
+				</span>
+			</div>
+		{/if}
 
 		{#if peer && !known && !saved}
 			<div class="rounded-2xl border-2 border-white/20 bg-white/10 p-4 backdrop-blur-sm">
@@ -114,28 +127,6 @@
 					You've both saved each other.
 				{/if}
 			</p>
-		{/if}
-
-		{#if isHost}
-			<button
-				onclick={() => game.startOnline()}
-				disabled={!game.peerReady && !waitedForReady && !oldBuild}
-				class="rounded-xl border-2 border-blue-400 bg-mb-blue px-5 py-4 font-display text-lg font-black text-white shadow-[0_5px_0_#102f6e] transition active:translate-y-1 active:shadow-none disabled:border-gray-500 disabled:bg-gray-500 disabled:shadow-none"
-			>
-				{game.peerReady || oldBuild ? '▶ Start the game' : waitedForReady ? '▶ Start anyway' : 'Waiting for them…'}
-			</button>
-		{:else if ready}
-			<div class="flex items-center justify-center gap-2 text-white/50">
-				<span class="h-3 w-3 animate-ping rounded-full bg-amber-400"></span>
-				<span class="font-display font-bold">Waiting for {peer?.name ?? 'the host'} to start…</span>
-			</div>
-		{:else}
-			<button
-				onclick={imReady}
-				class="rounded-xl border-2 border-green-400 bg-mb-green px-5 py-4 font-display text-lg font-black text-white shadow-[0_5px_0_#145a14] transition active:translate-y-1 active:shadow-none"
-			>
-				✋ I'm ready
-			</button>
 		{/if}
 	{/if}
 </div>

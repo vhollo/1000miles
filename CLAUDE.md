@@ -21,7 +21,7 @@ Three ways to play:
 ```sh
 npm install                  # first run also triggers `svelte-kit sync` via `prepare`
 npm run dev                  # vite dev --host (port 5173)
-npm test                     # vitest run — 14 files / 107 tests, ~20s
+npm test                     # vitest run — 18 files / 152 tests, ~20s
 npm run test:watch
 npm run check                # svelte-kit sync && svelte-check (must be 0 errors)
 npm run build                # -> build/  (Netlify adapter)
@@ -58,14 +58,17 @@ src/lib/game/          pure engine — no Svelte, no browser APIs
   ai.ts                chooseMove — ranked heuristic, no search
   text.ts              acts() / asObject() — "You drive" vs "AI drives" for the log
 src/lib/net/           online play
-  protocol.ts          NetMessage union sent over the DataChannel
+  protocol.ts          NetMessage union sent over the DataChannel (incl. ping/pong)
   transport.ts         Transport interface (peer.ts implements it; tests fake it)
-  peer.ts              WebRTC RTCPeerConnection + DataChannel
+  peer.ts              WebRTC RTCPeerConnection + DataChannel; live/stale/dead
+  liveness.ts          pure: the heartbeat cadence, and which ICE states are final
   codec.ts             deflate-raw + base64url encoding of SDP blobs; extractCode()
   qr.ts                dependency-free QR encoder (byte mode, ECC L/M, versions 1–40)
   invite.ts            pure: readInviteHash (`#c=1234&n=Jo`) · yieldsTo (mutual-invite tie-break)
-  signal.ts            client for /api/signal (room codes); owns ROOM_TTL_MS
+  signal.ts            client for /api/signal (room codes); owns ROOM_TTL_MS and answerPollDelay
+  ice.ts               the ICE configuration: fetched once, cached, prefetched; hasRelay
   room-store.server.ts the rooms themselves, in Netlify Blobs
+  resume.ts            pure: the match id (`sid`), the saved online session, afterFailure
   handshake.ts         the `hello` exchange that settles both display names
   session.ts           HOST_SEAT/GUEST_SEAT, hostApplyGuestMove (authoritative validation)
   redact.ts            strip hidden info before the host broadcasts state
@@ -89,7 +92,7 @@ src/lib/stores/
   game.svelte.ts       GameStore — runes class: persistence, AI loop, online orchestration
   invite.svelte.ts     `invites` — the one incoming invitation, layout → /online hand-off
 src/lib/components/    Card, Hand, Tableau, Board, Odometer, Modal, Scoreboard, InstallButton,
-                       SignalExchange, QrCode, QrScanner, Lobby, PartnerList, PushToggle,
+                       SignalExchange, QrCode, QrScanner, LinkDot, Lobby, PartnerList, PushToggle,
                        NicknamePrompt, UpdateNotice
 src/routes/            / (menu) · /play (board) · /rules · /online (pairing + lobby)
   api/signal/          POST/GET/PUT room broker
@@ -167,28 +170,74 @@ preventing stale timers from a previous game clobbering the current one.
 `identity` is set by the root layout from the partner store, and is what the store announces
 to a peer. It is separate from `state`, because it outlives any single game.
 
+### Connection state: `netPhase`
+
+`connected` is a getter over `netPhase` (`offline | connecting | live | stale | rejoining |
+lost`), not a boolean of its own. Two of them mean "being repaired": `stale` is the same
+connection with the path gone but perhaps coming back, and `rejoining` is a second connection
+being built for the same match (see "Resuming a match"). The `rebuilding` getter covers both,
+and the board shows one amber "Reconnecting…" strip either way, over a table that stays on
+screen and playable: a guest move made meanwhile is held in `#held` and sent by `#backOnline()`
+once there is a path. Only `lost` is final.
+
+Two rules keep this from making things worse rather than better:
+
+- **The heartbeat reports, it does not sentence.** `liveness()` says when to `ping` and when a
+  peer has gone quiet; going quiet only sets `stale`. Ending a session is left to ICE
+  (`isFatal`), because a peer that stops answering is usually a phone in a pocket, not a broken
+  connection. `peer.ts` keeps the one give-up clock, for an ICE path that is genuinely
+  `disconnected` (`STALE_GRACE_MS`).
+- **A peer that has never answered a `ping` is never called stale** (`pongSeen`), since an older
+  build does not know the message and its silence means nothing.
+
+`#held` is `$state`, not a plain private field — it drives a banner, so the UI has to see it.
+It belongs to the match, not to the connection, so it survives a rebuild and is only dropped
+when the match really ends.
+
+`LinkDot.svelte` is the one indicator over all of this: it reduces `netPhase` to *connected*,
+*reconnecting* or *lost*, and both the lobby and the board header use it. Don't grow a second
+one — if a screen needs to say more, say it in words next to the dot.
+
 ## Online play
 
 Host-authoritative, so a tampered client can't cheat.
 
-**Pairing** happens one of three ways, all ending in the same open DataChannel:
+**`/online` is two doors**, not three transports: **Open a table** and **Join a table** (plus
+the saved partners above them). The `mode` union is `menu | table | join | direct`. Which kind
+of pairing is happening is a consequence of what the two people do, not a choice they are asked
+to make up front:
 
-1. **Room code** — host calls `hostRoom()`, which creates an `RTCPeerConnection`, encodes
-   the offer SDP (`codec.ts`), POSTs it to `/api/signal`, gets a **4-digit room code** and
-   polls for the answer. Guest calls `joinRoom(code)`, GETs the offer, answers, PUTs it back.
+1. **Room code** — "Open a table" calls `hostRoom()`, which creates an `RTCPeerConnection`,
+   encodes the offer SDP (`codec.ts`), POSTs it to `/api/signal`, gets a **4-digit room code**
+   and polls for the answer until the room expires. The table screen shows the code, a QR of
+   `/online#c=<code>&n=<name>` and a share button — the same table, three ways in. "Join a
+   table" calls `joinRoom(code)`, GETs the offer, answers, PUTs it back.
 2. **Direct** — no server at all: the peers show each other the compressed SDP as a QR code
-   or a share link (`/online#j=<code>` / `#a=<code>`, parsed by `extractCode`), scanning with
-   `QrScanner` or pasting. This is the path that still works on a LAN with no internet.
-3. **Push invite** — the host creates a room as in (1) and then asks the server to notify a
-   saved partner about the code. The invited side never sees the code: tapping the
+   or a share link (`/online#j=<code>` / `#a=<code>`), scanning with `QrScanner` or pasting.
+   This is the path that still works on a LAN with no internet, so it is offered where that
+   matters: underneath the table screen ("No internet? Pair phone to phone"), including when
+   opening a table failed.
+3. **Push invite** — "Invite" on a saved partner opens exactly the same table and asks the
+   server to notify them about the code. The invited side never sees the code: tapping the
    notification joins, and so does the "Join" button that appears when the notification was
    missed. See "Push invitations" below.
 
+The join screen is **one field and a camera**. Whatever is typed, pasted or scanned goes
+through `extractCode` (and `readInviteHash` first, for a table link that also carries the
+host's name): four digits mean a room, anything longer is the other phone's offer and switches
+to direct pairing. Keep it that way — a second input is a second thing to get wrong.
+
+**The lobby costs one tap in total.** The guest is ready by having arrived (`markReady` fires
+from an effect, not a button); the host's "Start the game" is live as soon as the lobby renders,
+which is also when the host has dealt (see `#settleNames`). "Save partner?" sits *below* the
+start button on purpose.
+
 **Once the channel opens:**
 
-1. Both peers send `{ t: 'hello', proto: 1, peerId, name }`. The host waits up to
+1. Both peers send `{ t: 'hello', proto: 1, peerId, name, sid? }`. The host waits up to
    `HELLO_GRACE_MS` (3s) for the guest's name before dealing, so the opening log line is
    right the first time; a peer on an older build never sends one and the wait just expires.
+   `sid` is the match id — see "Resuming a match".
 2. Both land in the **lobby** (`Lobby.svelte`, shown while `game.connected && !game.started`).
    The guest signals `{ t: 'ready' }`, the host answers `{ t: 'start' }` and deals.
 3. Host broadcasts `{ t: 'state', state: redactFor(state, GUEST_SEAT) }` after every move.
@@ -205,16 +254,95 @@ Three gotchas:
 - `#broadcast` calls `$state.snapshot()` before `redactFor`, because `structuredClone` cannot
   clone a Svelte reactive proxy. Any new code that clones or serialises `this.state` needs
   the same treatment.
-- `NetMessage` variants added after the first release (`hello`, `ready`, `start`, `partner`)
-  must stay ignorable: `#handleNet` has no default case and `peer.ts` drops frames it cannot
-  parse, which is what lets an older peer still finish a game. Keep new variants additive.
+- `NetMessage` variants added after the first release (`hello`, `ready`, `start`, `partner`,
+  `ping`, `pong`) must stay ignorable: `#handleNet` has no default case and `peer.ts` drops
+  frames it cannot parse, which is what lets an older peer still finish a game. Keep new
+  variants additive.
 - Names and labels arriving from a peer go through `cleanName` before they are stored or
   displayed. They reach both the board and a notification title.
 
 Rooms live in Netlify Blobs with a 10-minute TTL (`ROOM_TTL_MS`, read by both the client and
-the endpoint so the waiting window matches). TURN credentials come from `/api/ice`, which
-uses `METERED_API_KEY` + `METERED_APP_NAME` when set and otherwise falls back to public STUN
-plus the Metered open-relay TURN servers.
+the endpoint so the waiting window matches). A room carries a `rev`, the generation of the
+offer in it, and the endpoint takes four verbs: `POST` allocates one, `POST …?code=` puts a
+fresh offer in an existing one (clearing the stale answer and raising `rev`), `PUT` posts the
+answer, `DELETE` gives the room up early. Both SDP payloads are capped at `MAX_SDP_CHARS`.
+TURN credentials come from `/api/ice`, which uses `METERED_API_KEY` + `METERED_APP_NAME` when
+set and otherwise falls back to public STUN plus the Metered open-relay TURN servers.
+
+### What a room read costs
+
+Every read of a room is a function call and a blob read, so two rules keep the bill down
+without making a join feel slow.
+
+`net/ice.ts` fetches `/api/ice` **once** and keeps it for `ICE_TTL_MS` (10 minutes), shares one
+request between callers asking at the same moment, and is warmed by `prefetchIceServers()` when
+`/online` mounts — so tapping "Open a table" starts with no round trip. Only a successful answer
+is cached: a `FALLBACK_ICE` result means the request failed and the next attempt tries again.
+Offline it asks for nothing at all and returns `[]`, because LAN host candidates are the whole
+of what phone-to-phone pairing needs and unreachable STUN servers only make gathering wait.
+
+`answerPollDelay(waited, hidden)` in `net/signal.ts` is the cadence a host re-reads its room at
+while waiting for someone to join: 1s for the first 20 seconds, 3s to 90 seconds, 8s after
+that, and 15s whenever the tab is hidden — with a `visibilitychange` listener that reads the
+room at once when the tab comes back, so the backoff never delays a player who returns. That is
+both faster than the old flat 1.5s cadence where joins actually happen and cheaper over a table
+left open for minutes. The ADR's long-poll (a request held open server-side) was deliberately
+**not** built: holding a Netlify function for 8 seconds costs far more function-seconds than
+the reads it saves.
+
+### Resuming a match
+
+A connection is not the match. The match has its own id — `sid`, minted by the host in
+`net/resume.ts` and adopted by the guest from the greeting — and lives on in
+`millebornes:online:v1` (`SavedSession`: the `sid`, the role and seat, the room and its `rev`,
+the state as this device last had it, and the peer's name).
+
+When a connection dies and the room the two of them met in is still alive, `#canRejoin()` is
+true and the store builds a second one in that same room: the host re-offers (`rev` + 1) and
+polls for an answer, the guest watches the room for an offer newer than the one it answered.
+`#attach(role, transport, resume)` is the one place that decides what starts again — with
+`resume` set, only the connection-level fields do; the state, the `sid` and `started` outlive
+the connection. The host's first broadcast afterwards is the resync; nothing is replayed.
+
+Entry points: the menu's "Rejoin <name>" button and a reload of `/play` both call
+`game.resumeOnline()`, which is offered only while `savedOnlineSession()` returns a record
+whose room has not expired.
+
+Two things to preserve:
+
+- **Only the peer that was in the match may re-enter it.** Four-digit codes get recycled and
+  guessed, so once `started && state` the host accepts a greeting only if `isResume(mySid,
+  theirSid)`; anyone else is dropped and a fresh offer goes up (`#dropStranger`). Dealing a
+  new game there would throw away a match in progress on a stranger's say-so. The `sid` only
+  ever travels inside the encrypted data channel — never through the room.
+- **A match paired by QR has no room, so it cannot be resumed.** `#canRejoin()` is false
+  without one and the "Connection lost" panel is still the end of that game.
+
+### When a second connection is worth building
+
+`afterFailure(trigger, ctx)` in `net/resume.ts` is the whole rule, pure and tested; the store
+only reads its own fields into it (`#afterFailure`). Both failure paths ask it: an unexpected
+`transport.onclose`, and the `CONNECT_TIMEOUT_MS` watchdog in `#watchConnect`.
+
+- A `bye`, or a room that has expired or was given up, is the end — `netPhase` goes to `lost`.
+- A match in progress is rebuilt from either side (that is "Resuming a match" above).
+- A handshake that never opened is retried from either side on a **timeout**, because the other
+  device is still in that same handshake.
+- A pairing that never opened and then **closed** is retried only by the host: the guest has no
+  room of its own to re-offer into, and a host that has gone comes back with a new table.
+
+The host's retry is also where the one route the first attempt lacked gets tried: when no
+connection of this pairing has ever opened (`#everOpen`) and the configuration has a TURN
+server (`hasRelay`), the fresh offer is gathered with `iceTransportPolicy: 'relay'`, so the
+second offer carries relay candidates only. The room code the player is looking at never
+changes — they see the same table and, in `netNotice`, what is being tried.
+
+`#attach(role, transport, { carryMatch, rebuild })` separates the two questions. `carryMatch`
+keeps the match (its `sid`, its state, `started`) across a new connection; `rebuild` says this
+transport replaces one that just died, so `#attach` must not bump `#gen`, reset `#rejoinTries`
+or clear `netNotice` — the caller has already done the first and said the third. Bumping `#gen`
+a second time there cancels the rebuild it is attaching, which is exactly how the host used to
+publish a new offer and then stop listening for the answer.
 
 ### Why pairing is QR and not Bluetooth
 
@@ -343,8 +471,10 @@ component tests and no jsdom.
   plus hand-built states asserting the AI won't gift a useful card away.
 - `src/lib/game/text.test.ts` — the "You drive" / "AI drives" conjugation.
 - `src/lib/net/*.test.ts` — codec round-trips, QR encoding, redaction, host validation of
-  guest moves, the hello/name handshake, the invitation hash and mutual-invite tie-break, and
-  the signal endpoint against an in-memory `@netlify/blobs` mock.
+  guest moves, the hello/name handshake, the heartbeat cadence and which connection states are
+  final, the match id and the saved-session rules (`resume.test.ts`), the invitation hash and
+  mutual-invite tie-break, and the signal endpoint — allocate, re-offer, answer, delete, size
+  cap — against an in-memory `@netlify/blobs` mock.
 - `src/lib/partners/file.test.ts` — the pure partner-file functions against a fake storage.
 - `src/lib/push/*.test.ts` — VAPID signing and payload encryption against known vectors, and
   the five endpoints with `@netlify/blobs`, `config.server` and `send` all mocked. That last
