@@ -54,6 +54,8 @@ export interface RoomState {
 	answer: string | null;
 	rev: number;
 	createdAt: number;
+	/** When it stops being joinable; a re-offer moves this forward. */
+	expiresAt: number;
 }
 
 /** Host: publish the offer, get a fresh room code. */
@@ -75,11 +77,14 @@ export async function fetchRoom(code: string): Promise<RoomState | null> {
 	if (res.status === 404) return null;
 	if (!res.ok) throw new Error('Could not reach the server');
 	const body = (await res.json()) as Partial<RoomState>;
+	const createdAt = body.createdAt ?? Date.now();
 	return {
 		offer: body.offer ?? null,
 		answer: body.answer ?? null,
 		rev: body.rev ?? 1,
-		createdAt: body.createdAt ?? Date.now()
+		createdAt,
+		// An older server sends no expiry; a room then lives its original life.
+		expiresAt: body.expiresAt ?? createdAt + ROOM_TTL_MS
 	};
 }
 

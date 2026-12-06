@@ -30,6 +30,12 @@ export interface SavedSession {
 	code: string;
 	/** When that room was created, so a recycled code isn't mistaken for it. */
 	roomAt: number;
+	/**
+	 * When the room stops being joinable. Separate from `roomAt` because a
+	 * re-offer pushes the expiry forward while `roomAt` stays put. Optional:
+	 * sessions saved before this existed have only the original ten minutes.
+	 */
+	roomUntil?: number;
 	/** The offer generation last published (host) or answered (guest). */
 	rev: number;
 	state: GameState;
@@ -65,7 +71,7 @@ export function resumable(rec: SavedSession | null, now = Date.now()): rec is Sa
 	if (!rec.state || typeof rec.state !== 'object') return false;
 	// Once the room has expired there is no rendezvous left, so there is
 	// nothing to offer however recent the game itself is.
-	return now - rec.roomAt < ROOM_TTL_MS;
+	return now < (rec.roomUntil ?? rec.roomAt + ROOM_TTL_MS);
 }
 
 export function loadSession(storage: StorageLike, now = Date.now()): SavedSession | null {

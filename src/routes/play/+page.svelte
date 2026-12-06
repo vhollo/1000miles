@@ -10,6 +10,26 @@
 
 	let ready = $state(false);
 
+	/**
+	 * A lost connection is not always a lost match: while the room the two
+	 * players met in is still open, there is something to try. Read when the
+	 * panel appears rather than continuously — it is a localStorage lookup,
+	 * and nothing else changes it while the panel is up.
+	 */
+	let canTryAgain = $state(false);
+	let trying = $state(false);
+	$effect(() => {
+		if (game.netPhase === 'lost' && !game.peerLeft) canTryAgain = !!savedOnlineSession();
+	});
+
+	async function tryAgain() {
+		trying = true;
+		const ok = await game.resumeOnline();
+		trying = false;
+		// The room went while the panel was up; there is nothing left to offer.
+		if (!ok) canTryAgain = false;
+	}
+
 	// Keep the screen awake so mobile browsers don't suspend JS and drop the connection.
 	let wakeLock: WakeLockSentinel | null = null;
 	async function acquireWakeLock() {
@@ -167,15 +187,35 @@
 						<p class="mt-1 text-sm text-white/60">
 							{game.peerLeft
 								? 'They closed the game on their device.'
-								: 'The connection to the other player could not be repaired.'}
+								: (game.netError ?? 'The connection to the other player could not be repaired.')}
 						</p>
-						<button
-							onclick={quit}
-							class="mt-6 rounded-xl border-2 border-blue-400 bg-mb-blue px-8 py-4 font-display text-lg font-black text-white
-								shadow-[0_5px_0_#102f6e] transition active:translate-y-1 active:shadow-none"
-						>
-							Back to menu
-						</button>
+						{#if canTryAgain}
+							<p class="mt-2 text-sm text-white/60">
+								Your table is still open, so the game can go on if they come back.
+							</p>
+							<button
+								onclick={tryAgain}
+								disabled={trying}
+								class="mt-6 w-full rounded-xl border-2 border-green-400 bg-mb-green px-8 py-4 font-display text-lg font-black text-white
+									shadow-[0_5px_0_#145a14] transition active:translate-y-1 active:shadow-none disabled:opacity-60"
+							>
+								{trying ? 'Trying…' : '↻ Try again'}
+							</button>
+							<button
+								onclick={quit}
+								class="mt-3 w-full rounded-xl border-2 border-white/25 px-8 py-3 font-display font-black text-white/70 transition active:translate-y-0.5"
+							>
+								Back to menu
+							</button>
+						{:else}
+							<button
+								onclick={quit}
+								class="mt-6 rounded-xl border-2 border-blue-400 bg-mb-blue px-8 py-4 font-display text-lg font-black text-white
+									shadow-[0_5px_0_#102f6e] transition active:translate-y-1 active:shadow-none"
+							>
+								Back to menu
+							</button>
+						{/if}
 					</div>
 				</div>
 			{/if}

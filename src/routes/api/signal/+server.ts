@@ -37,12 +37,7 @@ export const POST: RequestHandler = async ({ url, request }) => {
 	if (code) {
 		const room = await reofferRoom(code, offer);
 		if (!room) return json({ error: 'not found' }, { status: 404 });
-		return json({
-			code,
-			rev: room.rev,
-			createdAt: room.createdAt,
-			expiresAt: room.createdAt + ROOM_TTL_MS
-		});
+		return json({ code, rev: room.rev, createdAt: room.createdAt, expiresAt: room.expiresAt });
 	}
 
 	const fresh = await allocRoom(offer);
@@ -54,7 +49,13 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (!code) return json({ error: 'code required' }, { status: 400 });
 	const room = await getRoom(code);
 	if (!room) return json({ error: 'not found' }, { status: 404 });
-	return json({ offer: room.offer, answer: room.answer, rev: room.rev, createdAt: room.createdAt });
+	return json({
+		offer: room.offer,
+		answer: room.answer,
+		rev: room.rev,
+		createdAt: room.createdAt,
+		expiresAt: room.expiresAt
+	});
 };
 
 export const PUT: RequestHandler = async ({ url, request }) => {

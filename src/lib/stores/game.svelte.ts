@@ -374,7 +374,7 @@ export class GameStore {
 		this.#room = {
 			code: trimmed,
 			createdAt: room.createdAt,
-			expiresAt: room.createdAt + ROOM_TTL_MS,
+			expiresAt: room.expiresAt,
 			rev: room.rev
 		};
 		this.#attach('guest', transport);
@@ -399,7 +399,7 @@ export class GameStore {
 		this.#room = {
 			code: rec.code,
 			createdAt: rec.roomAt,
-			expiresAt: rec.roomAt + ROOM_TTL_MS,
+			expiresAt: rec.roomUntil ?? rec.roomAt + ROOM_TTL_MS,
 			rev: rec.rev
 		};
 		this.state = migrateState(rec.state);
@@ -484,15 +484,7 @@ export class GameStore {
 			this.#rejoinTries = 0;
 			this.#backOnline();
 		};
-		// A match with a room behind it is not over just because this
-		// connection is: both sides can meet in that room again, and a move the
-		// player has already made waits for the new one. `afterFailure` holds
-		// the whole rule, including which failures are not worth a second try.
-		transport.onclose = () => {
-			this.#stopHeart();
-			if (this.#afterFailure('closed') === 'rebuild') void this.#rejoin();
-			else this.#endSession();
-		};
+		transport.onclose = () => this.#linkDead();
 		transport.onmessage = (msg) => this.#handleNet(msg);
 
 		// The host deals only once it knows what to call both players — see
@@ -655,12 +647,15 @@ export class GameStore {
 				return;
 			}
 			if (this.netPhase !== 'live' && this.netPhase !== 'stale') return;
-			const { ping, stale } = liveness(Date.now(), this.#lastRx, this.#pongSeen);
-			// Reported, not sentenced: a peer that has gone quiet shows as
-			// "reconnecting" and nothing more. Ending a session stays with ICE,
-			// which has its own consent checks — otherwise a phone that spent
-			// half a minute in a pocket would come back to a dead match.
+			const { ping, stale, dead } = liveness(Date.now(), this.#lastRx, this.#pongSeen);
+			// It reports before it sentences. Quiet, and the table says it is
+			// reconnecting while nothing else changes. Quiet for twenty seconds
+			// despite a `ping` every five, and we stop waiting on a channel ICE
+			// still believes in and build another one — which is the only way
+			// back from a phone whose browser was put in the background, and
+			// costs no more than a reconnection if the peer was merely slow.
 			if (stale && this.netPhase === 'live') this.netPhase = 'stale';
+			if (dead) return this.#linkDead();
 			if (ping) this.#transport?.send({ t: 'ping', n: ++this.#pingN });
 		}, HEART_TICK_MS);
 		this.#heart = timer;
@@ -754,6 +749,12 @@ export class GameStore {
 				done();
 				void closeRoom(room.code);
 				this.#room = null;
+				// A table nobody joined belongs to the pairing screen, which
+				// shows `netError` beside its own buttons. A match whose player
+				// never came back has a board on screen instead, and leaving it
+				// under a "reconnecting" strip for ever says nothing and offers
+				// nothing — so that one ends, in words, with a way out.
+				if (this.started) return this.#giveUp('They did not come back in time.');
 				this.netError = 'No one joined in time.';
 				this.canRetry = true;
 				return;
@@ -818,7 +819,7 @@ export class GameStore {
 		return (
 			!!this.#room &&
 			this.#rejoinTries < MAX_REJOIN_TRIES &&
-			Date.now() < this.#room.createdAt + ROOM_TTL_MS
+			Date.now() < this.#room.expiresAt
 		);
 	}
 
@@ -886,7 +887,9 @@ export class GameStore {
 				const next = await reoffer(room.code, offerCode);
 				if (gen !== this.#gen) return;
 				this.#room = next;
-				this.#pollForAnswer(next, room.createdAt + ROOM_TTL_MS - Date.now());
+				// `next` carries the room's new expiry: publishing an offer into
+				// it is what told the server someone is still waiting there.
+				this.#pollForAnswer(next, next.expiresAt - Date.now());
 			} else {
 				this.#watchForNewOffer(gen, servers, room, carryMatch);
 			}
@@ -905,24 +908,44 @@ export class GameStore {
 		known: Room,
 		carryMatch: boolean
 	): void {
-		const deadline = known.createdAt + ROOM_TTL_MS;
 		const start = Date.now();
+		let deadline = known.expiresAt;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let onVisible: (() => void) | null = null;
+
+		const done = () => {
+			if (timer) clearTimeout(timer);
+			timer = null;
+			if (onVisible && browser) document.removeEventListener('visibilitychange', onVisible);
+			onVisible = null;
+		};
+
 		const tick = async () => {
-			if (gen !== this.#gen || this.connected) return;
-			if (Date.now() > deadline) return this.#giveUp('That game has closed.');
+			if (gen !== this.#gen || this.connected) return done();
+			if (Date.now() > deadline) {
+				done();
+				return this.#giveUp('That game has closed.');
+			}
 			try {
 				const room = await fetchRoom(known.code);
-				if (gen !== this.#gen) return;
-				if (!room) return this.#giveUp('That game has closed.');
+				if (gen !== this.#gen) return done();
+				if (!room) {
+					done();
+					return this.#giveUp('That game has closed.');
+				}
+				// The host re-offering is what extends the room, so take its
+				// word for how long there is left rather than our own copy.
+				if (room.createdAt === known.createdAt) deadline = room.expiresAt;
 				// The same room (codes get recycled) with an offer we have not
 				// answered yet: that is the host coming back for us.
 				if (room.offer && room.rev > known.rev && room.createdAt === known.createdAt) {
+					done();
 					const { transport, answerCode } = await createGuest(room.offer, servers);
 					if (gen !== this.#gen) return transport.close();
 					this.#room = {
 						code: known.code,
 						createdAt: room.createdAt,
-						expiresAt: room.createdAt + ROOM_TTL_MS,
+						expiresAt: room.expiresAt,
 						rev: room.rev
 					};
 					this.#attach('guest', transport, { carryMatch, rebuild: true });
@@ -933,8 +956,20 @@ export class GameStore {
 			} catch {
 				/* transient network hiccup — keep watching */
 			}
-			setTimeout(tick, answerPollDelay(Date.now() - start, hiddenTab()));
+			timer = setTimeout(tick, answerPollDelay(Date.now() - start, hiddenTab()));
 		};
+
+		// Coming back to the app is the moment this matters most: the player is
+		// looking at the screen, and the host's new offer may have been waiting
+		// in the room the whole time the phone was away.
+		if (browser) {
+			onVisible = () => {
+				if (document.visibilityState !== 'visible') return;
+				if (timer) clearTimeout(timer);
+				timer = setTimeout(tick, 0);
+			};
+			document.addEventListener('visibilitychange', onVisible);
+		}
 		void tick();
 	}
 
@@ -969,6 +1004,22 @@ export class GameStore {
 	}
 
 	/**
+	 * This connection has stopped working, however we found out: ICE reported
+	 * it, the data channel closed, or it went quiet for so long that the
+	 * heartbeat stopped believing in it. The three are the same event as far
+	 * as what to do next goes, and `afterFailure` decides that in one place.
+	 */
+	#linkDead(): void {
+		this.#stopHeart();
+		if (this.#afterFailure('closed') === 'rebuild') {
+			void this.#rejoin();
+			return;
+		}
+		this.#dropTransport();
+		this.#endSession();
+	}
+
+	/**
 	 * This connection is over and nothing is being built in its place. The
 	 * table stays on screen; what is dropped is the move nobody can deliver.
 	 */
@@ -1000,6 +1051,7 @@ export class GameStore {
 			seat: this.seat,
 			code: this.#room.code,
 			roomAt: this.#room.createdAt,
+			roomUntil: this.#room.expiresAt,
 			rev: this.#room.rev,
 			state: $state.snapshot(this.state) as GameState,
 			peerId: this.peer?.peerId ?? '',

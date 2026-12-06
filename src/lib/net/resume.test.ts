@@ -87,6 +87,19 @@ describe('the saved session', () => {
 		expect(loadSession(s, NOW)).toBeNull();
 	});
 
+	it('follows the room as it was extended, not the original ten minutes', () => {
+		// Each re-offer buys the room more time, and the saved session carries
+		// that expiry: a match waiting through a long absence is still
+		// resumable well after the room's first ten minutes are up.
+		const held = fakeStorage();
+		saveSession(held, session({ roomAt: NOW - ROOM_TTL_MS - 1, roomUntil: NOW + 60_000 }));
+		expect(loadSession(held, NOW)?.sid).toBe('match-1');
+
+		const gone = fakeStorage();
+		saveSession(gone, session({ roomAt: NOW, roomUntil: NOW - 1 }));
+		expect(loadSession(gone, NOW)).toBeNull();
+	});
+
 	it('hands back nothing for a stale or unreadable record', () => {
 		const stale = fakeStorage();
 		saveSession(stale, session({ roomAt: NOW - ROOM_TTL_MS - 1 }));

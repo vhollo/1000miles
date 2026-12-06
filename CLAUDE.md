@@ -21,7 +21,7 @@ Three ways to play:
 ```sh
 npm install                  # first run also triggers `svelte-kit sync` via `prepare`
 npm run dev                  # vite dev --host (port 5173)
-npm test                     # vitest run — 18 files / 152 tests, ~20s
+npm test                     # vitest run — 18 files / 156 tests, ~20s
 npm run test:watch
 npm run check                # svelte-kit sync && svelte-check (must be 0 errors)
 npm run build                # -> build/  (Netlify adapter)
@@ -182,13 +182,22 @@ once there is a path. Only `lost` is final.
 
 Two rules keep this from making things worse rather than better:
 
-- **The heartbeat reports, it does not sentence.** `liveness()` says when to `ping` and when a
-  peer has gone quiet; going quiet only sets `stale`. Ending a session is left to ICE
-  (`isFatal`), because a peer that stops answering is usually a phone in a pocket, not a broken
-  connection. `peer.ts` keeps the one give-up clock, for an ICE path that is genuinely
-  `disconnected` (`STALE_GRACE_MS`).
-- **A peer that has never answered a `ping` is never called stale** (`pongSeen`), since an older
-  build does not know the message and its silence means nothing.
+- **The heartbeat reports first and sentences last.** `liveness()` gives three verdicts over
+  the same silence: `ping` at 5s to provoke a frame, `stale` at 12s, which only puts
+  "Reconnecting…" on the table, and `dead` at `DEAD_AFTER_MS` (20s), which drops the
+  connection and builds another one. The last one is not ICE's job and cannot be left to it:
+  a browser that was put in the background leaves a channel ICE still believes in and no
+  frames arriving over it, which is exactly the case this heartbeat exists for. Four
+  unanswered `ping`s is already pathological, and being wrong costs one reconnection that the
+  match itself survives — being right is the only way back from a phone that went away.
+- **A peer that has never answered a `ping` is never called stale or dead** (`pongSeen`), since
+  an older build does not know the message and its silence means nothing.
+- **Our own tab being hidden looks exactly like peer silence**, so `#startHeart` restarts the
+  clock on `visibilitychange` rather than blaming the peer for time we spent away.
+- `peer.ts` keeps its own give-up clock for an ICE path that is genuinely `disconnected`
+  (`STALE_GRACE_MS`), and `isFatal` still ends a session on `failed` / `closed`. All three
+  routes — ICE, the channel closing, and the heartbeat's verdict — arrive at `#linkDead`,
+  which asks `afterFailure` the one question: build another connection, or stop.
 
 `#held` is `$state`, not a plain private field — it drives a banner, so the UI has to see it.
 It belongs to the match, not to the connection, so it survives a rebuild and is only dropped
@@ -262,8 +271,11 @@ Three gotchas:
   displayed. They reach both the board and a notification title.
 
 Rooms live in Netlify Blobs with a 10-minute TTL (`ROOM_TTL_MS`, read by both the client and
-the endpoint so the waiting window matches). A room carries a `rev`, the generation of the
-offer in it, and the endpoint takes four verbs: `POST` allocates one, `POST …?code=` puts a
+the endpoint so the waiting window matches). The clock is a room's `expiresAt`, and **every
+re-offer pushes it forward**: publishing a fresh offer is a host saying it is still waiting
+there, and a match can easily outlive the ten minutes a new table gets. `createdAt` never
+moves, because that is what tells this room from a later one that reused the same four digits.
+A room carries a `rev`, the generation of the offer in it, and the endpoint takes four verbs: `POST` allocates one, `POST …?code=` puts a
 fresh offer in an existing one (clearing the stale answer and raising `rev`), `PUT` posts the
 answer, `DELETE` gives the room up early. Both SDP payloads are capped at `MAX_SDP_CHARS`.
 TURN credentials come from `/api/ice`, which uses `METERED_API_KEY` + `METERED_APP_NAME` when
@@ -330,6 +342,11 @@ only reads its own fields into it (`#afterFailure`). Both failure paths ask it: 
   device is still in that same handshake.
 - A pairing that never opened and then **closed** is retried only by the host: the guest has no
   room of its own to re-offer into, and a host that has gone comes back with a new table.
+
+A connection that is still being repaired keeps the board on screen. When the repair really
+runs out — nobody answered the re-offer before the room expired — a started match ends in
+words (`#giveUp`), not in an amber strip that never goes away, and `/play`'s panel shows that
+reason plus a "Try again" button whenever a resumable session is still saved.
 
 The host's retry is also where the one route the first attempt lacked gets tried: when no
 connection of this pairing has ever opened (`#everOpen`) and the configuration has a TURN

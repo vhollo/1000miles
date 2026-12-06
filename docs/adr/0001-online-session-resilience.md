@@ -1,6 +1,7 @@
 # ADR-0001: Online play — resumable sessions, liveness, and a two-door pairing UX
 
-**Status:** Accepted — all four stages implemented 2026-12-04
+**Status:** Accepted — four stages implemented 2026-12-04; Stage 5 added and implemented
+2026-12-06 after a report from a real pair of devices
 **Date:** 2026-12-04
 **Deciders:** repository owner
 **Scope:** `src/lib/net/*`, `src/lib/stores/game.svelte.ts`, `src/routes/online/+page.svelte`,
@@ -473,3 +474,61 @@ Not covered: a NAT that genuinely refuses direct traversal (the relay retry was 
 the route it chose and the candidates it gathered, not by a connection that *only* a relay
 could have made), the hidden-tab tier under real browser throttling rather than a forced
 `visibilityState`, and anything needing VAPID keys or a granted notification permission.
+
+## Stage 5 — the case the first four stages missed
+
+Reported from a real game, phone Chrome against Mac Chrome: the player left the browser on
+the phone for the home screen, and the match ended in "Connection lost — the connection to
+the other player could not be repaired", with nothing to do but go back to the menu.
+
+The cause was a rule this ADR wrote down deliberately in Stage 1: *the heartbeat reports, it
+does not sentence.* Silence only set `stale`, and ending a session was left to ICE. But the
+comment at the top of `net/liveness.ts` already described the case ICE cannot report — "a
+laptop that slept, or a carrier NAT that dropped its mapping, both leave a data channel still
+reporting `open` whose frames arrive nowhere" — so the heartbeat was detecting exactly the
+failure nothing was allowed to act on. A browser put in the background is that case, every
+time. The two sides then drift apart: whichever one ICE *does* tell closes, rebuilds and
+re-offers into the room, while the other sits on a channel it still believes in and never
+looks at the room again.
+
+21. [x] `liveness()` gains a third verdict, `dead` at `DEAD_AFTER_MS` (20 seconds of silence
+    despite a `ping` every five, and still only for a peer that has answered one). The
+    asymmetry is what justifies it: being wrong costs one rebuilt connection that the match
+    survives, being right is the only way back from a phone that went away.
+22. [x] ICE's verdict, the channel closing and the heartbeat's verdict all arrive at one
+    place, `#linkDead`, which asks `afterFailure` whether to rebuild or stop.
+23. [x] A re-offer extends the room's life (`expiresAt` in the room record, pushed to
+    `now + ROOM_TTL_MS`; `createdAt` stays put because it is the recycled-code guard). A
+    match can outlive the ten minutes a fresh table gets, and the saved session carries the
+    extended expiry as `roomUntil`.
+24. [x] The guest's room watcher got the `visibilitychange` wake the host's answer poll got in
+    Stage 4 — coming back to the app is exactly when the host's new offer may already be
+    waiting in the room.
+25. [x] A rebuild that runs out of room now ends a started match in words
+    (`They did not come back in time.`) instead of leaving the amber "Reconnecting…" strip up
+    for ever, and `/play`'s lost panel shows `netError` plus a "Try again" button whenever a
+    resumable session is still saved. The screenshot that started this stage was a dead end
+    even in the cases where the code knew a retry was possible.
+
+### What Stage 5 was verified against
+
+Two tabs against `vite dev`, paired through the in-page room broker, with a game dealt. The
+failure was reproduced the way the phone produces it rather than by closing anything: the
+host's `RTCDataChannel.send` was replaced with a no-op, so the channel stayed `open`, ICE
+stayed `connected`, and no frame ever left again.
+
+- 14 seconds after the mute the guest showed "Reconnecting…" over a board that was still
+  there, and no "Connection lost" panel.
+- By 34 seconds both tabs were back to "Connected". The host had published a second offer
+  into the same room (`rev` 2) and built a second data channel; the first was `closed`.
+- The match came through it untouched: hand 1, 0–0, 93 cards in the pile, both hands as they
+  were, and the host still to move.
+- A card played on the host after the repair appeared on the guest — the rebuilt connection
+  carries the game, not just the greeting.
+
+Before this stage the same mute left both sides waiting indefinitely, because nothing in the
+system was allowed to call that channel dead.
+
+Not covered: a real Android browser being backgrounded (the mute reproduces the symptom, not
+the operating system's own timing), and the room-extension path over more than one re-offer
+in a live pairing — that one is covered by the endpoint test instead.

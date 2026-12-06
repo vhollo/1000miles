@@ -104,6 +104,33 @@ describe('signal endpoint', () => {
 		expect(room.rev).toBe(2);
 	});
 
+	it('gives the room more time whenever the host re-offers into it', async () => {
+		// A match can easily outlive the ten minutes a fresh table gets. Each
+		// re-offer is a host saying it is still waiting there, so the room's
+		// expiry moves with it — while `createdAt`, which is what tells this
+		// room from a later one on the same code, stays put.
+		const t0 = Date.now();
+		vi.setSystemTime(t0);
+		const created = await (await POST(ev({ body: { offer: 'OFF1' } }))).json();
+		const code = created.code;
+
+		vi.setSystemTime(t0 + 9 * 60_000); // nine minutes later, nearly out
+		const again = await (await POST(ev({ code, body: { offer: 'OFF2' } }))).json();
+		expect(again.createdAt).toBe(created.createdAt);
+		expect(again.expiresAt).toBeGreaterThan(created.expiresAt);
+
+		// Past the original expiry, the room is still there to be joined.
+		vi.setSystemTime(t0 + 11 * 60_000);
+		const room = await (await GET(ev({ code }))).json();
+		expect(room.offer).toBe('OFF2');
+		expect(room.expiresAt).toBe(again.expiresAt);
+
+		// But it is not immortal: ten minutes after the last re-offer it goes.
+		vi.setSystemTime(t0 + 9 * 60_000 + 10 * 60_000 + 1);
+		expect((await GET(ev({ code }))).status).toBe(404);
+		vi.useRealTimers();
+	});
+
 	it('404s a re-offer to a room that has gone', async () => {
 		expect((await POST(ev({ code: '0000', body: { offer: 'OFF' } }))).status).toBe(404);
 	});

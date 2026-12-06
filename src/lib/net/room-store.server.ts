@@ -21,10 +21,23 @@ export interface RoomRecord {
 	 * `getRoom` fills it in, so everything downstream can count on it.
 	 */
 	rev?: number;
+	/**
+	 * When this room stops being joinable. A re-offer pushes it forward: two
+	 * people who are still trying to reach each other have not finished with
+	 * the room they met in, and a match can easily outlive the ten minutes a
+	 * fresh table gets.
+	 *
+	 * Optional because rooms written before this existed have none; `getRoom`
+	 * settles it from `createdAt`, so everything downstream can count on it.
+	 */
+	expiresAt?: number;
 }
 
-/** A room as `getRoom` hands it over: `rev` settled. */
-export type LiveRoom = RoomRecord & { rev: number };
+/** A room as `getRoom` hands it over: `rev` and `expiresAt` settled. */
+export type LiveRoom = RoomRecord & { rev: number; expiresAt: number };
+
+/** When a room runs out, for records old and new. */
+const expiryOf = (room: RoomRecord): number => room.expiresAt ?? room.createdAt + ROOM_TTL_MS;
 
 /**
  * A compressed SDP blob is a few hundred characters. This is room to spare,
@@ -40,13 +53,13 @@ const store = () => getStore({ name: 'millebornes-signal', consistency: 'strong'
 export async function getRoom(code: string): Promise<LiveRoom | null> {
 	const room = (await store().get(code, { type: 'json' })) as RoomRecord | null;
 	if (!room) return null;
-	if (Date.now() - room.createdAt > ROOM_TTL_MS) {
+	if (Date.now() > expiryOf(room)) {
 		await store().delete(code);
 		return null;
 	}
 	// Rooms written before re-offering existed have no `rev`; they are all the
 	// first generation.
-	return { ...room, rev: room.rev ?? 1 };
+	return { ...room, rev: room.rev ?? 1, expiresAt: expiryOf(room) };
 }
 
 export async function saveRoom(code: string, room: RoomRecord): Promise<void> {
@@ -61,7 +74,15 @@ export async function saveRoom(code: string, room: RoomRecord): Promise<void> {
 export async function reofferRoom(code: string, offer: string): Promise<LiveRoom | null> {
 	const room = await getRoom(code);
 	if (!room) return null;
-	const next: LiveRoom = { ...room, offer, answer: null, rev: room.rev + 1 };
+	const next: LiveRoom = {
+		...room,
+		offer,
+		answer: null,
+		rev: room.rev + 1,
+		// Someone is still at this table. `createdAt` stays where it is: it is
+		// what tells this room from a later one that reused the same code.
+		expiresAt: Date.now() + ROOM_TTL_MS
+	};
 	await saveRoom(code, next);
 	return next;
 }
@@ -85,7 +106,13 @@ export async function allocRoom(
 		if (await getRoom(code)) continue; // taken, and still live
 		const res = await store().setJSON(
 			code,
-			{ offer, answer: null, createdAt, rev: 1 } satisfies RoomRecord,
+			{
+				offer,
+				answer: null,
+				createdAt,
+				rev: 1,
+				expiresAt: createdAt + ROOM_TTL_MS
+			} satisfies RoomRecord,
 			{ onlyIfNew: true }
 		);
 		if (res.modified) return { code, createdAt, expiresAt: createdAt + ROOM_TTL_MS, rev: 1 };
