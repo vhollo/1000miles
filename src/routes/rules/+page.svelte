@@ -12,10 +12,10 @@
 </svelte:head>
 
 <main class="safe-top safe-bottom mx-auto max-w-md px-5 pb-6">
-	<a href="{base}/" class="text-sm font-bold text-road-600">← Back</a>
-	<h1 class="mt-3 font-display text-3xl font-extrabold text-asphalt">How to play</h1>
+	<a href="{base}/" class="text-sm font-bold text-white/70">← Back</a>
+	<h1 class="mt-3 font-display text-3xl font-extrabold text-white">How to play</h1>
 
-	<section class="mt-5 rounded-2xl border-2 border-white bg-white/70 p-4">
+	<section class="mt-5 rounded-2xl border-2 border-white bg-white/85 p-4">
 		<h2 class="font-display text-lg font-extrabold text-asphalt">🏁 Goal</h2>
 		<p class="mt-1 text-sm text-asphalt/75">
 			Be the first to travel <strong>exactly 1000 miles</strong> by playing distance cards. You can
@@ -23,7 +23,7 @@
 		</p>
 	</section>
 
-	<section class="mt-4 rounded-2xl border-2 border-white bg-white/70 p-4">
+	<section class="mt-4 rounded-2xl border-2 border-white bg-white/85 p-4">
 		<h2 class="font-display text-lg font-extrabold text-asphalt">🔁 Your turn</h2>
 		<p class="mt-1 text-sm text-asphalt/75">
 			Draw a card, then play one or discard one. Tap a card to play it or discard it. You need a
@@ -39,7 +39,7 @@
 			your table. That play is <strong>your move for the turn</strong>. It cost you nothing from
 			hand, so you pay by <strong>starting your next turn without a draw</strong>.
 		</p>
-		<p class="mt-2 text-xs text-asphalt/55">
+		<p class="mt-2 text-xs text-asphalt/70">
 			Only the card they just threw away, only while it's still on top, and only if it's legal for
 			you right now — mileage, remedies and safeties. Their discarded hazards stay in the bin. Once
 			the deck runs dry there's no draw left to forfeit, so it's free — which is exactly when the
@@ -47,7 +47,7 @@
 		</p>
 	</section>
 
-	<section class="mt-4 rounded-2xl border-2 border-white bg-white/70 p-4">
+	<section class="mt-4 rounded-2xl border-2 border-white bg-white/85 p-4">
 		<h2 class="font-display text-lg font-extrabold text-rose-600">💥 Hazards — attack opponents</h2>
 		<ul class="mt-2 space-y-1">
 			{#each hazards as h (h)}
@@ -57,12 +57,12 @@
 				</li>
 			{/each}
 		</ul>
-		<p class="mt-2 text-xs text-asphalt/55">
+		<p class="mt-2 text-xs text-asphalt/70">
 			You can only attack an opponent who is rolling. Speed Limit caps them at 50 mi until they clear it.
 		</p>
 	</section>
 
-	<section class="mt-4 rounded-2xl border-2 border-white bg-white/70 p-4">
+	<section class="mt-4 rounded-2xl border-2 border-white bg-white/85 p-4">
 		<h2 class="font-display text-lg font-extrabold text-emerald-600">🔧 Remedies — fix yourself</h2>
 		<ul class="mt-2 grid grid-cols-2 gap-1">
 			{#each remedies as r (r)}
@@ -91,7 +91,7 @@
 		</p>
 	</section>
 
-	<section class="mt-4 rounded-2xl border-2 border-white bg-white/70 p-4">
+	<section class="mt-4 rounded-2xl border-2 border-white bg-white/85 p-4">
 		<h2 class="font-display text-lg font-extrabold text-asphalt">🏆 Scoring</h2>
 		<ul class="mt-2 space-y-0.5 text-sm text-asphalt/75">
 			<li>Distance — 1 pt per mile</li>

@@ -108,16 +108,10 @@
 				shadow-[0_5px_0_#145a14] transition active:translate-y-1 active:shadow-none"
 		>
 			🛰️ Play online
+			<span class="block text-[0.6rem] font-bold uppercase tracking-widest text-white/60">
+				{partners.list.length > 0 ? 'Ring a partner, or open a table' : 'Open a table, or join one'}
+			</span>
 		</a>
-		{#if partners.list.length > 0}
-			<a
-				href="{base}/online?invite=1"
-				class="rounded-xl border-2 border-white/20 bg-white/10 px-5 py-3 text-center font-display text-base font-bold text-white/80
-					backdrop-blur-sm transition hover:bg-white/20 active:translate-y-0.5"
-			>
-				🔔 Invite a partner
-			</a>
-		{/if}
 		<a
 			href="{base}/rules"
 			class="rounded-xl border-2 border-white/20 bg-white/10 px-5 py-3 text-center font-display text-base font-bold text-white/80

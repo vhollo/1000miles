@@ -133,7 +133,7 @@
 				<div class="grid h-full place-items-center text-center">
 					<div>
 						<div class="mb-2 text-4xl">🛰️</div>
-						<p class="font-display font-bold text-asphalt/60">Connecting…</p>
+						<p class="font-display font-bold text-white/70">Connecting…</p>
 					</div>
 				</div>
 			{/if}
