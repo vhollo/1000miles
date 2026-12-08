@@ -203,6 +203,14 @@ Two rules keep this from making things worse rather than better:
 It belongs to the match, not to the connection, so it survives a rebuild and is only dropped
 when the match really ends.
 
+At the end of a hand or a match the scoreboard is a modal (z-50) over the board, so
+the "left the table" / "Connection lost" panel on `/play` (z-40) is behind it — `/play`
+stops drawing that panel while `game.isOver`, and the scoreboard says it instead. Board
+passes `cannotContinue` to `Scoreboard`: the reason the match cannot go on whenever the
+game is online and `connected` is false. It disables "Next hand" / "New match", which
+would otherwise be taps into nothing (a guest's request reaches no host, a host's new
+deal reaches no guest), and leaves "Home" as the one live button.
+
 `LinkDot.svelte` is the one indicator over all of this: it reduces `netPhase` to *connected*,
 *reconnecting* or *lost*, and both the lobby and the board header use it. Don't grow a second
 one — if a screen needs to say more, say it in words next to the dot.

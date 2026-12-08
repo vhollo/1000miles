@@ -177,7 +177,9 @@
 				</div>
 			{/if}
 
-			{#if game.isOnline && game.netPhase === 'lost' && game.state}
+			<!-- Not while the scoreboard is up: that modal is on top of this panel
+			     and now says the same thing itself, next to the final standings. -->
+			{#if game.isOnline && game.netPhase === 'lost' && game.state && !game.isOver}
 				<div class="absolute inset-0 z-40 grid place-items-center bg-felt/95 backdrop-blur-md">
 					<div class="max-w-xs text-center">
 						<div class="mb-3 text-5xl">{game.peerLeft ? '👋' : '🔌'}</div>

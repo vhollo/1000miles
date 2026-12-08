@@ -139,6 +139,23 @@
 	});
 
 	const discardTop = $derived(s.discardPile.at(-1) ?? null);
+
+	/**
+	 * Online only: why this match cannot go on from the scoreboard. Once the
+	 * other player has closed the game there is nobody to deal the next hand
+	 * to, and "Next hand" / "New match" would be buttons that do nothing — the
+	 * guest's request reaches no host, and the host's new deal reaches no
+	 * guest. Say so on the scoreboard and disable them instead.
+	 */
+	const cannotContinue = $derived(
+		!game.isOnline || game.connected
+			? null
+			: game.peerLeft
+				? `${opp.name} left the table.`
+				: game.rebuilding
+					? `Reconnecting to ${opp.name}…`
+					: `The connection to ${opp.name} is gone.`
+	);
 </script>
 
 <div class="mx-auto flex h-full max-w-md flex-col gap-2 px-3 py-2 md:max-w-2xl lg:max-w-3xl">
@@ -348,6 +365,7 @@
 			game.clear();
 			goto(`${base}/`);
 		}}
+		{cannotContinue}
 	/>
 </Modal>
 

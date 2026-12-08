@@ -7,13 +7,23 @@
 		state,
 		onNextHand,
 		onNewMatch,
-		onHome
+		onHome,
+		cannotContinue = null
 	}: {
 		state: GameState;
 		onNextHand: () => void;
 		onNewMatch: () => void;
 		onHome: () => void;
+		/**
+		 * Why this match cannot go on — the other player closed the game, or the
+		 * connection to them is gone. Null whenever playing on is possible. When
+		 * it is set, "Next hand" / "New match" are disabled and this sentence is
+		 * shown instead, leaving "Home" as the one thing left to tap.
+		 */
+		cannotContinue?: string | null;
 	} = $props();
+
+	const blocked = $derived(cannotContinue !== null);
 
 	const r = $derived(handResult(state));
 	const matchOver = $derived(r.matchWinner !== null);
@@ -90,27 +100,41 @@
 		{/each}
 	</div>
 
-	<div class="mt-5 flex gap-2">
+	{#if cannotContinue}
+		<p class="mt-5 rounded-2xl bg-asphalt/5 px-3 py-2 text-sm font-semibold text-asphalt/60">
+			{cannotContinue}
+		</p>
+	{/if}
+
+	<div class="mt-3 flex gap-2">
 		<button
 			onclick={onHome}
-			class="flex-1 rounded-2xl border-2 border-asphalt/10 bg-white px-4 py-3 font-display font-bold text-asphalt
-				shadow-[0_4px_0_rgba(0,0,0,0.12)] transition active:translate-y-0.5 active:shadow-none"
+			class="rounded-2xl px-4 py-3 font-display font-bold transition active:translate-y-0.5 active:shadow-none
+				{blocked
+				? 'flex-[1.5] bg-mb-blue text-white shadow-[0_4px_0_#102f6e]'
+				: 'flex-1 border-2 border-asphalt/10 bg-white text-asphalt shadow-[0_4px_0_rgba(0,0,0,0.12)]'}"
 		>
 			Home
 		</button>
 		{#if matchOver}
 			<button
 				onclick={onNewMatch}
-				class="flex-[1.5] rounded-2xl bg-road-500 px-4 py-3 font-display font-bold text-white
-					shadow-[0_4px_0_var(--color-road-700)] transition active:translate-y-0.5 active:shadow-none"
+				disabled={blocked}
+				class="rounded-2xl bg-road-500 px-4 py-3 font-display font-bold text-white
+					shadow-[0_4px_0_var(--color-road-700)] transition active:translate-y-0.5 active:shadow-none
+					disabled:cursor-not-allowed disabled:bg-asphalt/10 disabled:text-asphalt/40 disabled:shadow-none
+					{blocked ? 'flex-1' : 'flex-[1.5]'}"
 			>
 				New match
 			</button>
 		{:else}
 			<button
 				onclick={onNextHand}
-				class="flex-[1.5] rounded-2xl bg-emerald-500 px-4 py-3 font-display font-bold text-white
-					shadow-[0_4px_0_#15803d] transition active:translate-y-0.5 active:shadow-none"
+				disabled={blocked}
+				class="rounded-2xl bg-emerald-500 px-4 py-3 font-display font-bold text-white
+					shadow-[0_4px_0_#15803d] transition active:translate-y-0.5 active:shadow-none
+					disabled:cursor-not-allowed disabled:bg-asphalt/10 disabled:text-asphalt/40 disabled:shadow-none
+					{blocked ? 'flex-1' : 'flex-[1.5]'}"
 			>
 				Next hand →
 			</button>
