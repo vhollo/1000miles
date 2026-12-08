@@ -6,6 +6,44 @@
 const BASE = '/api/signal';
 
 /**
+ * A call to the room broker that did not succeed.
+ *
+ * `status` is what the server answered with, or 0 when nothing answered at
+ * all. Callers need that difference to say something true to the player: a
+ * 5xx means the server is reachable and broken, which checking your own
+ * connection will never fix.
+ */
+export class SignalError extends Error {
+	readonly status: number;
+	constructor(message: string, status: number) {
+		super(message);
+		this.name = 'SignalError';
+		this.status = status;
+	}
+	/** Nothing answered — no network, or the server is unreachable. */
+	get unreachable(): boolean {
+		return this.status === 0;
+	}
+	/** The server answered, and failed. The player's connection is not the problem. */
+	get serverFault(): boolean {
+		return this.status >= 500;
+	}
+}
+
+/**
+ * `fetch`, with a request that never got an answer turned into a `SignalError`
+ * of its own. Status handling stays with the caller, because 404 means
+ * "no such room" on one route and a plain failure on the others.
+ */
+async function send(url: string, init: RequestInit | undefined, failure: string): Promise<Response> {
+	try {
+		return await fetch(url, init);
+	} catch {
+		throw new SignalError(failure, 0);
+	}
+}
+
+/**
  * How long a room stays joinable. Lives here rather than in the endpoint so the
  * client can size its own waiting window to match, instead of guessing.
  */
@@ -73,9 +111,10 @@ export async function reoffer(code: string, offer: string): Promise<Room> {
 
 /** Everything in the room in one read. Null when the room has gone. */
 export async function fetchRoom(code: string): Promise<RoomState | null> {
-	const res = await fetch(`${BASE}?code=${encodeURIComponent(code)}`);
+	const failure = 'Could not reach the server';
+	const res = await send(`${BASE}?code=${encodeURIComponent(code)}`, undefined, failure);
 	if (res.status === 404) return null;
-	if (!res.ok) throw new Error('Could not reach the server');
+	if (!res.ok) throw new SignalError(failure, res.status);
 	const body = (await res.json()) as Partial<RoomState>;
 	const createdAt = body.createdAt ?? Date.now();
 	return {
@@ -106,12 +145,17 @@ export async function fetchAnswer(code: string): Promise<string | null> {
 
 /** Guest: send the answer back to the host's room. */
 export async function postAnswer(code: string, answer: string): Promise<void> {
-	const res = await fetch(`${BASE}?code=${encodeURIComponent(code)}`, {
-		method: 'PUT',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ answer })
-	});
-	if (!res.ok) throw new Error('Could not send the reply');
+	const failure = 'Could not send the reply';
+	const res = await send(
+		`${BASE}?code=${encodeURIComponent(code)}`,
+		{
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ answer })
+		},
+		failure
+	);
+	if (!res.ok) throw new SignalError(failure, res.status);
 }
 
 /**
@@ -127,12 +171,16 @@ export async function closeRoom(code: string): Promise<void> {
 }
 
 async function publishOffer(url: string, offer: string, failure: string): Promise<Room> {
-	const res = await fetch(url, {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ offer })
-	});
-	if (!res.ok) throw new Error(failure);
+	const res = await send(
+		url,
+		{
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ offer })
+		},
+		failure
+	);
+	if (!res.ok) throw new SignalError(failure, res.status);
 	const body = (await res.json()) as Partial<Room>;
 	const createdAt = body.createdAt ?? Date.now();
 	return {

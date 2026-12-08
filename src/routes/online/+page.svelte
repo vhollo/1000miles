@@ -7,6 +7,7 @@
 	import { extractCode } from '$lib/net/codec';
 	import { prefetchIceServers } from '$lib/net/ice';
 	import { readInviteHash, yieldsTo, type Invite } from '$lib/net/invite';
+	import { SignalError } from '$lib/net/signal';
 	import { partners } from '$lib/partners/store.svelte';
 	import { fetchWaiting, sendInvite } from '$lib/push/client';
 	import type { Partner } from '$lib/partners/types';
@@ -176,8 +177,15 @@
 			const room = await game.hostRoom();
 			roomCode = room.code;
 			inviteExpiresAt = room.expiresAt;
-		} catch {
-			error = 'Could not open a table. Are you online?';
+		} catch (e) {
+			// A 500 from the broker is not something the player can fix by
+			// checking their connection, and sending them to look at it is
+			// worse than saying nothing. Phone-to-phone pairing needs no
+			// server at all, and its link is already under this panel.
+			error =
+				e instanceof SignalError && e.serverFault
+					? "The table server isn't answering right now — pair phone to phone below, or try again in a moment."
+					: 'Could not open a table. Are you online?';
 			busy = false;
 			return;
 		}

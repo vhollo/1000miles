@@ -65,7 +65,9 @@ src/lib/net/           online play
   codec.ts             deflate-raw + base64url encoding of SDP blobs; extractCode()
   qr.ts                dependency-free QR encoder (byte mode, ECC L/M, versions 1–40)
   invite.ts            pure: readInviteHash (`#c=1234&n=Jo`) · yieldsTo (mutual-invite tie-break)
-  signal.ts            client for /api/signal (room codes); owns ROOM_TTL_MS and answerPollDelay
+  signal.ts            client for /api/signal (room codes); owns ROOM_TTL_MS, answerPollDelay
+                       and SignalError (carries the HTTP status, so 'offline' and 'the server
+                       failed' can be told apart)
   ice.ts               the ICE configuration: fetched once, cached, prefetched; hasRelay
   room-store.server.ts the rooms themselves, in Netlify Blobs
   resume.ts            pure: the match id (`sid`), the saved online session, afterFailure
@@ -86,7 +88,10 @@ src/lib/push/          push invitations
   validate.ts          cleanName / readSubscription — everything crossing a trust boundary
   config.server.ts     VAPID_* env vars (and how to generate a pair)
 src/lib/bytes.ts       base64url + byte helpers, shared by the SDP codec and push
-src/lib/server/http.ts readJson / str, shared by the API routes
+src/lib/server/
+  http.ts              readJson / str, shared by the API routes
+  blobs.ts             getting at a Netlify Blobs store — with an in-memory stand-in on a
+                       dev server, where there is no Blobs environment
 src/lib/pwa.svelte.ts  self-updating service worker registration
 src/lib/stores/
   game.svelte.ts       GameStore — runes class: persistence, AI loop, online orchestration
@@ -111,9 +116,12 @@ src/service-worker.ts  offline app-shell cache + push / notificationclick / resu
 they never call `applyMove` directly. Nothing in `src/lib/game/` may import from `$app/*`,
 `svelte`, or `src/lib/net/`. `src/lib/net/` may import the engine, never the store.
 
-Anything named `*.server.ts` (`room-store.server.ts`, `config.server.ts`) is server-only —
-SvelteKit will fail the build if it is ever reachable from the browser. Secrets live behind
-that boundary; `config.server.ts` is the only module that reads the VAPID private key.
+Anything named `*.server.ts` (`room-store.server.ts`, `config.server.ts`) is server-only,
+and so is everything under `src/lib/server/` — SvelteKit will fail the build if either is
+ever reachable from the browser. `src/lib/push/store.ts` sits behind that boundary too, by
+importing `$lib/server/blobs`; it is only ever imported by the `/api/push/*` endpoints.
+Secrets live behind the same boundary; `config.server.ts` is the only module that reads the
+VAPID private key.
 
 ### The reducer contract
 
@@ -310,6 +318,43 @@ left open for minutes. The ADR's long-poll (a request held open server-side) was
 **not** built: holding a Netlify function for 8 seconds costs far more function-seconds than
 the reads it saves.
 
+### Running the server routes locally
+
+`vite dev` is not the Netlify runtime, so `getStore()` throws
+`MissingBlobsEnvironmentError` there and every call to `/api/signal` used to answer 500 —
+the room-code path could not be tried out with `npm run dev` at all, and the client reported
+it as "Could not open a table. Are you online?", which sent the player to check the one
+thing that was fine.
+
+Two changes, which are separate on purpose:
+
+- `src/lib/server/blobs.ts` is the one way in to a Blobs store. `blobStore(name)` returns
+  the real store, or stands in with a `Map` that lives as long as the dev server process.
+  The gate is deliberately one-sided: it needs `NODE_ENV` to say `development` **and** the
+  thrown error to be `MissingBlobsEnvironmentError`. Anything else — an unset or unexpected
+  `NODE_ENV` included — rethrows exactly as before. It must never be reached on Netlify,
+  where each request may land on a different instance: a pairing would appear to work and
+  then lose the room between the offer and the answer. `netlify dev`, which does supply a
+  Blobs environment, keeps using the real store.
+
+  Both stores go through it — `room-store.server.ts` (`millebornes-signal`) and
+  `src/lib/push/store.ts` (`millebornes-push`) — each with a `Map` of its own, keyed by
+  store name, so neither can read the other's records. For the room code that is the whole
+  of what was missing, and pairing by code now works under `npm run dev`. For push it only
+  keeps the store from answering 500: sending a notification still needs
+  `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` and a real push service, so a push invitation
+  is still not locally testable.
+- `signal.ts` throws `SignalError`, which carries the HTTP status: 0 when the request got
+  no answer at all, otherwise what the server said. `serverFault` (5xx) is the case the UI
+  must not blame on the player's connection, and `/online` now names the server and points
+  at phone-to-phone pairing, which needs no server. A 404 still means "no such room" and is
+  not a fault.
+
+`src/lib/server/blobs.test.ts` covers the stand-in and, more to the point, the gate in
+front of it: the full room-code handshake and a device with its tokens on a dev server, two
+rooms and two store names staying apart, the refused `onlyIfNew` write, and a refusal to
+stand in when `NODE_ENV` says `production` or says nothing.
+
 ### Resuming a match
 
 A connection is not the match. The match has its own id — `sid`, minted by the host in
@@ -504,6 +549,8 @@ component tests and no jsdom.
 - `src/lib/push/*.test.ts` — VAPID signing and payload encryption against known vectors, and
   the five endpoints with `@netlify/blobs`, `config.server` and `send` all mocked. That last
   mock is why `send.ts` is a separate module: it is the only thing that touches the network.
+- `src/lib/server/blobs.test.ts` — the dev stand-in for Netlify Blobs and the gate in front
+  of it, driven through both stores. See "Running the server routes locally".
 
 New logic belongs in one of the pure layers where it can be tested this way. If you find
 yourself wanting to test a component, that's usually a sign the logic should move down.

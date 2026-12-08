@@ -5,7 +5,7 @@
  * refers to a real, live room before it will notify anyone about it.
  */
 
-import { getStore } from '@netlify/blobs';
+import { blobStore } from '$lib/server/blobs';
 import { ROOM_TTL_MS } from './signal';
 
 export interface RoomRecord {
@@ -47,7 +47,12 @@ const expiryOf = (room: RoomRecord): number => room.expiresAt ?? room.createdAt 
  */
 export const MAX_SDP_CHARS = 8000;
 
-const store = () => getStore({ name: 'millebornes-signal', consistency: 'strong' });
+/**
+ * The rooms themselves. On a plain `vite dev` server there is no Netlify
+ * Blobs environment and `blobStore` stands in with a Map that lives as long
+ * as the dev server process — see `$lib/server/blobs`.
+ */
+const store = () => blobStore('millebornes-signal');
 
 /** Read a room, treating an expired one as absent (and tidying it away). */
 export async function getRoom(code: string): Promise<LiveRoom | null> {

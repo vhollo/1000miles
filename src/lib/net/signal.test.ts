@@ -12,7 +12,8 @@ import {
 	fetchAnswer,
 	fetchOffer,
 	postAnswer,
-	reoffer
+	reoffer,
+	SignalError
 } from './signal';
 
 const BASE = '/api/signal';
@@ -78,6 +79,42 @@ describe('signal client', () => {
 		expect(f.mock.calls[0][0]).toBe(`${BASE}?code=4821`);
 		expect(f.mock.calls[0][1].method).toBe('PUT');
 		expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({ answer: 'ANS' });
+	});
+});
+
+describe('how a failed call reports itself', () => {
+	beforeEach(() => vi.restoreAllMocks());
+
+	// The point of the whole type: "are you online?" is the wrong question
+	// when the server answered and failed, and the UI needs to tell them apart.
+	it('carries the status when the server answers with a failure', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({}, 500)));
+		const err = await createRoom('OFFER').catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(SignalError);
+		expect((err as SignalError).status).toBe(500);
+		expect((err as SignalError).serverFault).toBe(true);
+		expect((err as SignalError).unreachable).toBe(false);
+	});
+
+	it('reports status 0 when the request never got an answer', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+		const err = await createRoom('OFFER').catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(SignalError);
+		expect((err as SignalError).unreachable).toBe(true);
+		expect((err as SignalError).serverFault).toBe(false);
+	});
+
+	it('does not call a bad room code a server fault', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({}, 404)));
+		const err = await fetchOffer('0000').catch((e: unknown) => e);
+		expect((err as Error).message).toBe('Room not found');
+	});
+
+	it('types a failed answer the same way', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({}, 503)));
+		const err = await postAnswer('4821', 'ANSWER').catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(SignalError);
+		expect((err as SignalError).serverFault).toBe(true);
 	});
 });
 

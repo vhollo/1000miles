@@ -11,7 +11,7 @@
  * a token is a bearer secret held by exactly one partner.
  */
 
-import { getStore } from '@netlify/blobs';
+import { blobStore } from '$lib/server/blobs';
 import { bytesToB64url, buf, utf8 } from '$lib/bytes';
 import { ROOM_TTL_MS } from '$lib/net/signal';
 import type { PushSubscriptionRecord } from './send';
@@ -68,7 +68,14 @@ export interface PendingInvite {
 	roomAt: number;
 }
 
-const store = () => getStore({ name: 'millebornes-push', consistency: 'strong' });
+/**
+ * The records themselves. On a plain `vite dev` server there is no Netlify
+ * Blobs environment and `blobStore` stands in with a Map that lives as long
+ * as the dev server process — see `$lib/server/blobs`. That only keeps the
+ * store from answering 500: sending a notification still needs real VAPID
+ * keys and a real push service, so push stays untestable on a dev server.
+ */
+const store = () => blobStore('millebornes-push');
 
 /* ---- keys -------------------------------------------------------------- */
 
