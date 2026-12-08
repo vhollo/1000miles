@@ -31,6 +31,16 @@ describe('redactFor', () => {
 		expect(s.drawPile.some((c) => c.id.startsWith('hidden-'))).toBe(false);
 	});
 
+	it('passes the discard rule through — the guest board reads it', () => {
+		// How the guest learns which of the two rules this match is played under:
+		// it rides along with the state, so there is no separate message for it
+		// and an older build is unaffected.
+		for (const takeRule of ['none', 'any'] as const) {
+			const s = createGame({ mode: '2p', seed: 5, takeRule });
+			expect(redactFor(s, 1).takeRule).toBe(takeRule);
+		}
+	});
+
 	it('lets both players\' names through, since that is how the guest learns them', () => {
 		const s = createGame({ mode: '2p', seed: 5, names: ['Anna', 'Bob'] });
 		const view = redactFor(s, 1);

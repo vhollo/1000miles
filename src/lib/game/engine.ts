@@ -13,7 +13,8 @@ import {
 	type LogEntry,
 	type Move,
 	type PlayerIndex,
-	type PlayerState
+	type PlayerState,
+	type TakeRule
 } from './state';
 import {
 	GOAL,
@@ -29,6 +30,8 @@ import { acts, asObject } from './text';
 
 export const HAND_SIZE = 6;
 export const MATCH_TARGET = 3000;
+/** The rule a game gets when the caller names none: the original card game. */
+export const DEFAULT_TAKE_RULE: TakeRule = 'none';
 
 /* ---- Construction ----------------------------------------------------- */
 
@@ -53,10 +56,13 @@ export interface CreateGameOptions {
 	seed?: number;
 	names?: [string, string];
 	matchTarget?: number;
+	/** Defaults to `DEFAULT_TAKE_RULE`. Fixed for the whole match. */
+	takeRule?: TakeRule;
 }
 
 interface DealOptions {
 	mode: '1p' | '2p';
+	takeRule: TakeRule;
 	seed: number;
 	p0: PlayerState;
 	p1: PlayerState;
@@ -75,6 +81,7 @@ function dealHand(o: DealOptions): GameState {
 	}
 	const state: GameState = {
 		mode: o.mode,
+		takeRule: o.takeRule,
 		seed: o.seed,
 		players: [o.p0, o.p1],
 		current: o.startPlayer,
@@ -98,12 +105,19 @@ function dealHand(o: DealOptions): GameState {
 
 /** Start a brand-new match (hand 1, scores 0-0). */
 export function createGame(opts: CreateGameOptions): GameState {
-	const { mode, seed = randomSeed(), names, matchTarget = MATCH_TARGET } = opts;
+	const {
+		mode,
+		seed = randomSeed(),
+		names,
+		matchTarget = MATCH_TARGET,
+		takeRule = DEFAULT_TAKE_RULE
+	} = opts;
 	const p0 = makePlayer(0, names?.[0] ?? (mode === '1p' ? 'You' : 'Player 1'), false);
 	const p1 = makePlayer(1, names?.[1] ?? (mode === '1p' ? 'AI' : 'Player 2'), mode === '1p');
 
 	const state = dealHand({
 		mode,
+		takeRule,
 		seed,
 		p0,
 		p1,
@@ -113,6 +127,9 @@ export function createGame(opts: CreateGameOptions): GameState {
 		startPlayer: 0
 	});
 	log(state, { text: `${p0.name} vs ${p1.name} — match to ${matchTarget} points!`, kind: 'info' });
+	// Said once, in the log both players can scroll back to: which of the two
+	// discard rules this match is being played under.
+	log(state, { text: takeRuleLine(takeRule), kind: 'info' });
 	return state;
 }
 
@@ -124,6 +141,7 @@ export function nextHand(prev: GameState): GameState {
 
 	const state = dealHand({
 		mode: prev.mode,
+		takeRule: prev.takeRule,
 		seed,
 		p0,
 		p1,
@@ -200,10 +218,14 @@ function doPlay(s: GameState, cur: PlayerState, move: Extract<Move, { type: 'pla
 }
 
 /**
- * House rule — take: play the card the opponent just discarded, straight off
+ * Robber mode — take: play the card the opponent just discarded, straight off
  * the pile. That play *is* your move for the turn, and because it cost you
  * nothing from hand you also forfeit next turn's draw (free once the deck is
  * spent — there is no draw left to give up).
+ *
+ * A taken hazard can be answered with a Coup Fourré, which nullifies the attack
+ * and pushes the card back onto the pile. The forfeited draw still stands: the
+ * price is for taking the card, not for the attack landing.
  */
 function doTakeDiscard(s: GameState, cur: PlayerState, cardId: string): void {
 	const card = takeableDiscard(s);
@@ -216,7 +238,7 @@ function doTakeDiscard(s: GameState, cur: PlayerState, cardId: string): void {
 
 /**
  * Play `card` for `cur`. `from` says where it comes from: the hand, or the top
- * of the discard pile under the house rule. Illegal plays are rejected *before*
+ * of the discard pile in robber mode. Illegal plays are rejected *before*
  * the card is removed, so a rejected move leaves the state untouched.
  */
 function playCard(
@@ -287,7 +309,7 @@ function playCard(
 				s.pending = { hazard: card.hazard, card, by: cur.id, target: targetIdx };
 				s.phase = 'coupFourre';
 				log(s, {
-					text: `${acts(cur.name, 'attack')} ${asObject(victim.name)} with ${cardMeta(card).label}…`,
+					text: `${acts(cur.name, 'attack')} ${asObject(victim.name)} with ${cardMeta(card).label}${suffix}…`,
 					player: cur.id,
 					kind: 'attack'
 				});
@@ -296,7 +318,7 @@ function playCard(
 
 			landHazard(victim, card);
 			log(s, {
-				text: `${acts(cur.name, 'hit')} ${asObject(victim.name)} with ${cardMeta(card).label}`,
+				text: `${acts(cur.name, 'hit')} ${asObject(victim.name)} with ${cardMeta(card).label}${suffix}`,
 				player: cur.id,
 				kind: 'attack'
 			});
@@ -405,7 +427,7 @@ function drawOne(s: GameState, p: PlayerState): Card | null {
 
 /**
  * The draw that opens a turn. A player who took the opponent's discard owes one
- * (house rule), and pays it here — once.
+ * (robber mode), and pays it here — once.
  */
 function drawForTurn(s: GameState, p: PlayerState): void {
 	if (p.skipsDraw) {
@@ -459,6 +481,13 @@ function extraTurn(s: GameState): void {
 	s.turn++;
 }
 
+/** One line for the opening log, naming the discard rule in force. */
+function takeRuleLine(rule: TakeRule): string {
+	return rule === 'none'
+		? 'Classic rules — a discarded card is out of play.'
+		: 'Robber mode — any card your opponent discards can be claimed.';
+}
+
 function log(s: GameState, entry: LogEntry): void {
 	s.log.push(entry);
 	if (s.log.length > 60) s.log.shift();
@@ -472,19 +501,30 @@ export function activePlayer(s: GameState): PlayerIndex {
 }
 
 /**
- * House rule — take. The card the opponent just discarded, when the player to
+ * Robber mode — take. The card the opponent just discarded, when the player to
  * move may claim it against next turn's draw; otherwise `null`.
  *
- * Deliberately narrow: only the *top* of the pile, only while it is still the
- * card the *opponent* discarded (any later push — a nullified Coup Fourré
- * hazard, a hazard cleared by a safety — closes the window), and only cards
- * that help you — their discarded hazards stay in the bin.
+ * Under `takeRule: 'none'` — the original card game — nothing is ever takeable
+ * and this returns `null`, which is the whole of how that mode is enforced:
+ * `legalMoves` then offers no take, the host rejects one from a guest, and the
+ * AI never sees the option.
+ *
+ * Under `'any'` the only limits left are structural, not about the card's type:
+ * only the *top* of the pile, only while it is still the card the *opponent*
+ * discarded (any later push — a nullified Coup Fourré hazard, a hazard cleared
+ * by a safety — closes the window), and only a card that is legal to play the
+ * moment it is taken, because taking it *is* playing it. For a hazard that
+ * means the opponent must be attackable with it right now.
+ *
+ * Reclaiming your own discard stays out, in both modes: discarding a card and
+ * taking it straight back is a pass, and a player could stall on it forever.
  *
  * An empty deck does *not* close the window: that is exactly the endgame where
  * the card you need is the one they just threw away. With no draw left to
  * forfeit the take is simply free.
  */
 export function takeableDiscard(s: GameState): Card | null {
+	if (s.takeRule === 'none') return null;
 	if (s.phase !== 'play') return null;
 	const last = s.lastDiscard;
 	if (!last || last.by === s.current) return null;
@@ -500,7 +540,11 @@ export function takeableDiscard(s: GameState): Card | null {
 		case 'safety':
 			return top;
 		case 'hazard':
-			return null;
+			// The victim `playCard` will derive for a taken hazard is the only
+			// other player, so the two agree on who is being attacked — which is
+			// what keeps `doTakeDiscard` from charging a draw for a play that is
+			// then rejected.
+			return canAttackWith(s.players[other(s.current)], top.hazard) ? top : null;
 	}
 }
 
@@ -532,7 +576,7 @@ export function legalMoves(s: GameState): Move[] {
 			moves.push({ type: 'play', cardId: c.id, target: opp.id });
 		}
 	}
-	// House rule: claim the card the opponent threw away, against next turn's draw.
+	// Robber mode: claim the card the opponent threw away, against next turn's draw.
 	const take = takeableDiscard(s);
 	if (take) moves.push({ type: 'takeDiscard', cardId: take.id });
 

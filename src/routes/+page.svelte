@@ -5,6 +5,7 @@
 	import { game, hasSavedGame, savedOnlineSession } from '$lib/stores/game.svelte';
 	import { partners } from '$lib/partners/store.svelte';
 	import InstallButton from '$lib/components/InstallButton.svelte';
+	import RulePicker from '$lib/components/RulePicker.svelte';
 	import type { SavedSession } from '$lib/net/resume';
 
 	let saved = $state(false);
@@ -88,6 +89,9 @@
 				▶ Continue game
 			</button>
 		{/if}
+		<div class="rounded-xl border-2 border-white/15 bg-white/5 px-3 py-3 backdrop-blur-sm">
+			<RulePicker />
+		</div>
 		<button
 			onclick={() => start('1p')}
 			class="rounded-xl border-2 border-blue-400 bg-mb-blue px-5 py-4 font-display text-lg font-black text-white

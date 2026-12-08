@@ -114,7 +114,14 @@
 						<LinkDot />
 					{/if}
 					{label}{#if game.state}
-						· Hand {game.state.hand}{/if}
+						· Hand {game.state.hand}{/if}{#if game.state?.takeRule === 'any'}
+						<span
+							class="rounded-full bg-amber-400/90 px-1.5 py-px text-[0.55rem] font-black uppercase tracking-wide text-asphalt"
+							title="Robber mode — any card your opponent discards can be claimed"
+						>
+							robber
+						</span>
+					{/if}
 				</p>
 				{#if game.state?.matchScores}
 					<p class="font-display text-xs font-bold tabular-nums text-white/40">

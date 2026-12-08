@@ -28,9 +28,10 @@ function player(id: 0 | 1, hand: Card[] = []): PlayerState {
 }
 
 /** A game where it's the guest's (seat 1) turn and they hold a Roll. */
-function guestsTurn(): GameState {
+function guestsTurn(over: Partial<GameState> = {}): GameState {
 	return {
 		mode: '2p',
+		takeRule: 'none',
 		seed: 9,
 		players: [player(0, [D(25)]), player(1, [RM('roll'), D(25, 1)])],
 		current: 1,
@@ -46,13 +47,35 @@ function guestsTurn(): GameState {
 		matchTarget: 3000,
 		matchScores: [0, 0],
 		hand: 1,
-		matchWinner: null
+		matchWinner: null,
+		...over
 	};
 }
 
 /* ---- pure validation ---- */
 
 describe('hostApplyGuestMove', () => {
+	/** The host just discarded a Roll the guest is waiting for. */
+	const gifted = (takeRule: 'none' | 'any') =>
+		guestsTurn({
+			takeRule,
+			players: [player(0), player(1, [D(25, 1)])],
+			discardPile: [RM('roll', 5)],
+			lastDiscard: { by: 0, cardId: 'rm-roll-5' }
+		});
+
+	it('rejects a take under classic rules, however the guest asks', () => {
+		// The guest's own build cannot be trusted to know the rule — an older one
+		// does not even have the field — so the host is where it is enforced.
+		expect(hostApplyGuestMove(gifted('none'), { type: 'takeDiscard', cardId: 'rm-roll-5' })).toBeNull();
+	});
+
+	it('accepts the same take in robber mode', () => {
+		const next = hostApplyGuestMove(gifted('any'), { type: 'takeDiscard', cardId: 'rm-roll-5' });
+		expect(next).not.toBeNull();
+		expect(next!.players[1].battle.at(-1)).toMatchObject({ remedy: 'roll' });
+	});
+
 	it('applies a legal move on the guest turn', () => {
 		const next = hostApplyGuestMove(guestsTurn(), { type: 'play', cardId: 'rm-roll-0' });
 		expect(next).not.toBeNull();

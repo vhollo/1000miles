@@ -2,13 +2,14 @@ import type { Card, Hazard } from './cards';
 import { legalMoves, takeableDiscard } from './engine';
 import {
 	GOAL,
+	canAttackWith,
 	canPlayDistance,
 	canPlayRemedy,
 	isRolling,
 	isSpeedLimited,
 	totalMiles
 } from './rules';
-import { other, type GameState, type Move, type PlayerState } from './state';
+import { other, type GameState, type Move, type PlayerState, type TakeRule } from './state';
 
 type PlayMove = Extract<Move, { type: 'play' }>;
 
@@ -25,9 +26,17 @@ export function chooseMove(s: GameState): Move {
 	const moves = legalMoves(s);
 	const card = (id: string): Card => me.hand.find((c) => c.id === id)!;
 
-	// House rule: play the opponent's discard instead of a card of our own.
+	// Robber mode: play the opponent's discard instead of a card of our own.
+	// (In classic rules there is never such a move and all of this is skipped.)
 	const claim = moves.find((m) => m.type === 'takeDiscard');
-	if (claim && worthClaiming(me, takeableDiscard(s)!)) return claim;
+	const take = claim ? takeableDiscard(s)! : null;
+	/**
+	 * A hazard off the pile is an *attack* that spends no card from our hand, so
+	 * it is weighed with the other attacks further down rather than taken on
+	 * sight: an attack we already hold is strictly cheaper, costing no draw.
+	 */
+	const hazardClaim = take?.kind === 'hazard' ? claim : undefined;
+	if (claim && !hazardClaim && worthClaiming(me, take!)) return claim;
 
 	const plays = moves.filter((m): m is PlayMove => m.type === 'play');
 	const distancePlays = plays.filter((m) => card(m.cardId).kind === 'distance');
@@ -60,6 +69,10 @@ export function chooseMove(s: GameState): Move {
 	if (attackPlays.length && (oppClose || distancePlays.length === 0)) {
 		return bestAttack(attackPlays, card);
 	}
+	// A hazard off the pile only jumps the queue to stop a player who is nearly
+	// home: it costs next turn's draw, so with no such urgency it waits for the
+	// opportunistic slot below, after our own remedies have had their turn.
+	if (hazardClaim && oppClose) return hazardClaim;
 
 	// 4. Lift our own speed limit if we're sitting on long-haul cards.
 	if (isSpeedLimited(me)) {
@@ -82,14 +95,15 @@ export function chooseMove(s: GameState): Move {
 	});
 	if (roll) return roll;
 
-	// 7. Opportunistic attack.
+	// 7. Opportunistic attack — our own hazard first, then one off the pile.
 	if (attackPlays.length) return bestAttack(attackPlays, card);
+	if (hazardClaim) return hazardClaim;
 
 	// 8. Bank a safety (points + an extra turn) when nothing better.
 	if (safetyPlays.length) return safetyPlays[0];
 
 	// 9. Discard the least useful card we can afford to hand over.
-	return discardChoice(me, opp);
+	return discardChoice(me, opp, s.takeRule);
 }
 
 /**
@@ -102,7 +116,7 @@ export function chooseMove(s: GameState): Move {
  * mileage needs weighing, against the longest haul we could play ourselves.
  */
 function worthClaiming(me: PlayerState, take: Card): boolean {
-	if (take.kind === 'hazard') return false; // never offered, but be explicit
+	if (take.kind === 'hazard') return false; // weighed as an attack by the caller
 	if (take.kind !== 'distance') return true;
 	if (totalMiles(me) + take.value === GOAL) return true; // wins the hand outright
 	const ourBest = me.hand.reduce(
@@ -147,7 +161,8 @@ function bestAttack(attacks: PlayMove[], card: (id: string) => Card): PlayMove {
  * Score a card's "discardability" — what letting it go costs *us*
  * (higher = let it go first). Mileage is graded by the points it carries, so
  * a 25 is small change we can trade away while a 200 is the card of the hand;
- * that spread is what lets `giftRisk` below trade denial against points.
+ * that spread is what lets `giftRisk` below trade denial against points in
+ * robber mode. Under classic rules this score decides a discard on its own.
  */
 function discardScore(c: Card, hand: Card[]): number {
 	switch (c.kind) {
@@ -168,22 +183,33 @@ function discardScore(c: Card, hand: Card[]): number {
 }
 
 /**
- * House rule: a discard lands face up in front of an opponent who may claim it
- * on their very next turn, so every discard is also a *gift*. This scores how
- * much the card would be worth to them right now — 0 when they cannot take it
- * at all — and is subtracted from `discardScore`, so a card that is merely
+ * In robber mode a discard lands face up in front of an opponent who may claim
+ * it on their very next turn, so every discard is also a *gift*. This scores
+ * how much the card would be worth to them right now — 0 when they cannot take
+ * it at all — and is subtracted from `discardScore`, so a card that is merely
  * spare to us is never thrown at a player waiting for exactly that card.
  *
+ * Under classic rules nothing can be claimed, so nothing is a gift and this is
+ * flatly 0: paying for denial there would be caution against a move the rules
+ * do not allow, and it would only stop us discarding the card we should.
+ *
  * The eligibility test mirrors `takeableDiscard` from their seat: they may only
- * claim a card they could legally play the moment they pick it up, and their
- * hazards stay in the bin. The weights share `discardScore`'s scale, so a real
- * gift sinks below the cheapest mileage we are holding but still outranks the
- * long hauls: denial is worth a few points, not any number of them.
+ * claim a card they could legally play the moment they pick it up — for a
+ * hazard, that means one they could fire at *us* this instant. The weights
+ * share `discardScore`'s scale, so a real gift sinks below the cheapest mileage
+ * we are holding but still outranks the long hauls: denial is worth a few
+ * points, not any number of them.
  */
-function giftRisk(c: Card, opp: PlayerState): number {
+function giftRisk(c: Card, opp: PlayerState, me: PlayerState, rule: TakeRule): number {
+	if (rule === 'none') return 0;
 	switch (c.kind) {
-		case 'hazard':
-			return 0; // hazards are never takeable
+		case 'hazard': {
+			// Thrown away, a hazard is only a gift while it can actually hit us,
+			// and it is a cheaper one than a remedy: they spend a draw on it, and
+			// a limit merely slows us where a blocking hazard stops us dead.
+			if (!canAttackWith(me, c.hazard)) return 0;
+			return c.hazard === 'speedLimit' ? 5 : 10;
+		}
 		case 'safety':
 			return 40; // always takeable: 100 points, an extra turn, and immunity
 		case 'remedy': {
@@ -205,11 +231,11 @@ function giftRisk(c: Card, opp: PlayerState): number {
 	}
 }
 
-function discardChoice(me: PlayerState, opp: PlayerState): Move {
+function discardChoice(me: PlayerState, opp: PlayerState, rule: TakeRule): Move {
 	let worst = me.hand[0];
 	let worstScore = -Infinity;
 	for (const c of me.hand) {
-		const sc = discardScore(c, me.hand) - giftRisk(c, opp);
+		const sc = discardScore(c, me.hand) - giftRisk(c, opp, me, rule);
 		if (sc > worstScore) {
 			worstScore = sc;
 			worst = c;

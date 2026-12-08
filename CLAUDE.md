@@ -7,6 +7,11 @@ Guidance for AI assistants working in this repository.
 **Mille Bornes — 1000 Miles**: an installable PWA of the classic French racing card game.
 Two players race to exactly 1000 miles across a multi-hand match (first to 3000 points).
 
+Every match is played under one of **two discard rules**, chosen before the deal by whoever
+starts the game and fixed for the whole match (`GameState.takeRule`): `'none'` is the
+original card game, where a discarded card is out of play, and `'any'` is "robber mode",
+where any card the opponent discards can be claimed. See "The discard rule" below.
+
 Three ways to play:
 
 - **Solo vs CPU** — heuristic AI (`src/lib/game/ai.ts`).
@@ -21,7 +26,7 @@ Three ways to play:
 ```sh
 npm install                  # first run also triggers `svelte-kit sync` via `prepare`
 npm run dev                  # vite dev --host (port 5173)
-npm test                     # vitest run — 18 files / 156 tests, ~20s
+npm test                     # vitest run — 19 files / 186 tests, ~1s
 npm run test:watch
 npm run check                # svelte-kit sync && svelte-check (must be 0 errors)
 npm run build                # -> build/  (Netlify adapter)
@@ -52,7 +57,7 @@ src/lib/game/          pure engine — no Svelte, no browser APIs
   cards.ts             106-card deck, card types, hazard↔remedy↔safety tables, display metadata
   rng.ts               mulberry32 seedable PRNG + Fisher–Yates shuffle
   rules.ts             predicates: isRolling, isSpeedLimited, canPlayDistance, canPlayRemedy, …
-  state.ts             GameState / PlayerState / Move / Phase types
+  state.ts             GameState / PlayerState / Move / Phase / TakeRule types
   engine.ts            createGame · nextHand · applyMove (pure reducer) · legalMoves · activePlayer
   scoring.ts           computeScore / handResult
   ai.ts                chooseMove — ranked heuristic, no search
@@ -98,7 +103,7 @@ src/lib/stores/
   invite.svelte.ts     `invites` — the one incoming invitation, layout → /online hand-off
 src/lib/components/    Card, Hand, Tableau, Board, Odometer, Modal, Scoreboard, InstallButton,
                        SignalExchange, QrCode, QrScanner, LinkDot, Lobby, PartnerList, PushToggle,
-                       NicknamePrompt, UpdateNotice
+                       NicknamePrompt, UpdateNotice, RulePicker
 src/routes/            / (menu) · /play (board) · /rules · /online (pairing + lobby)
   api/signal/          POST/GET/PUT room broker
   api/ice/             ICE/TURN server config (Metered.ca creds or public fallback)
@@ -144,19 +149,72 @@ their references is safe and much cheaper. Preserve that property — if you eve
   input is expected. Always use `activePlayer` for "whose turn is it, UI-wise".
 - `phase` is `'play' | 'coupFourre' | 'gameOver'`. `'gameOver'` ends a *hand*, not
   necessarily the match — `matchWinner` marks the match being decided.
-- Match fields (`matchTarget`, `matchScores`, `hand`, `matchWinner`) were added after the
-  original save format. `migrateState()` in the store backfills them for old localStorage
-  saves and for peers on older builds. If you add a state field, add a backfill there too.
+- Match fields (`matchTarget`, `matchScores`, `hand`, `matchWinner`) and `takeRule` were
+  added after the original save format. `migrateState()` in the store backfills them for old
+  localStorage saves and for peers on older builds. If you add a state field, add a backfill
+  there too.
 
-### The AI and the discard pile
+### The discard rule
 
-`chooseMove` is a ranked list of heuristics, no search. One rule is easy to break by
-accident: under this project's house rule the discard lands face up and the opponent may
-claim it on their next turn, so **every discard is also a gift**. `discardScore` says what a
-card is worth to us; `giftRisk` says what it would be worth to them *right now* (0 when they
-could not legally play it), and the choice is the difference. The weights are deliberately
-on one scale — denial is worth a few points, not any number of them — except the card that
-would complete their trip, which is priced so high it is never handed over.
+`GameState.takeRule` is `'none'` (the original card game) or `'any'` (robber mode), set once
+before the deal and carried by `nextHand` through every hand of the match. It is a state
+field rather than a setting on the side for one reason: it rides along with the host's
+normal broadcast, so an online guest learns it with no new `NetMessage` variant.
+
+**`takeableDiscard` is the whole of the enforcement.** It returns `null` outright under
+`'none'`, which is what makes `legalMoves` offer no take, the host reject one from a guest,
+the AI never see the option, and the board draw no affordance. Don't re-check the rule
+anywhere else; ask `takeableDiscard`.
+
+Under `'any'` the limits left are structural, not about the card's type: the top of the
+pile, still the card the *opponent* discarded, and legal to play the moment it is taken —
+because taking it *is* playing it, straight off the pile. For a hazard that means the
+opponent must be attackable with it right now; `takeableDiscard` and `playCard` must agree
+on who the victim is (both use `other(current)`), or `doTakeDiscard` would charge the
+forfeited draw for a play that is then rejected. Reclaiming your own discard stays out in
+both modes — discard-and-take-back is a pass a player could stall on forever.
+
+Three consequences worth knowing before touching this:
+
+- **A taken hazard can be answered with a Coup Fourré**, which nullifies the attack and
+  pushes the card back onto the pile. The forfeited draw still stands: the price is for
+  taking the card, not for the attack landing.
+- **The stalemate checks consult it.** `startTurn` and `advanceTurn` both ask
+  `takeableDiscard` before skipping an empty-handed player with a spent deck, so the same
+  position ends the hand under `'none'` and carries on under `'any'`.
+- **Old saves and older-build peers get `'any'`** from `migrateState`, because taking was
+  always on before the rule was a choice — that is the closest match to how they were
+  played. New games default to `DEFAULT_TAKE_RULE`, which is `'none'`.
+
+Where it is chosen: `RulePicker.svelte`, on the menu (solo and pass-and-play) and in the
+host's lobby. The host has already dealt by the time the lobby renders (see `#settleNames`),
+so `game.setTakeRule` writes into the dealt hand and re-broadcasts rather than re-dealing;
+it refuses once `started`, and from a guest. The choice is remembered in
+`millebornes:rule:v1`, separately from the saved game, because it is a standing preference
+of the device. A match in progress always carries its own rule in `state.takeRule` — that is
+what the engine and the board read, never the preference.
+
+## The AI and the discard pile
+
+`chooseMove` is a ranked list of heuristics, no search. Two rules are easy to break by
+accident, both about robber mode.
+
+**Every discard is also a gift** — but only under `'any'`, where the discard lands face up
+and the opponent may claim it on their next turn. `discardScore` says what a card is worth
+to us; `giftRisk` says what it would be worth to them *right now* (0 when they could not
+legally play it), and the choice is the difference. The weights are deliberately on one
+scale — denial is worth a few points, not any number of them — except the card that would
+complete their trip, which is priced so high it is never handed over. A discarded hazard is
+a gift too, and only while the opponent could fire it back at us this instant. Under
+`'none'` `giftRisk` is flatly 0: paying for denial there is caution against a move the rules
+do not allow, and it would only stop the AI discarding the card it should.
+
+**A hazard off the pile is an attack, not free value.** The claim is split in `chooseMove`:
+a distance, remedy or safety take is taken on sight, while a hazard take is weighed with the
+other attacks and only used when we hold no hazard of our own — an attack from hand is
+strictly cheaper, costing no draw. It jumps the queue (step 3) only to stop an opponent who
+is nearly home; otherwise it waits for the opportunistic slot (step 7), after our own
+remedies have had their turn.
 
 ## The store (`game.svelte.ts`)
 
@@ -254,8 +312,11 @@ to direct pairing. Keep it that way — a second input is a second thing to get 
 
 **The lobby costs one tap in total.** The guest is ready by having arrived (`markReady` fires
 from an effect, not a button); the host's "Start the game" is live as soon as the lobby renders,
-which is also when the host has dealt (see `#settleNames`). "Save partner?" sits *below* the
-start button on purpose.
+which is also when the host has dealt (see `#settleNames`). "Save partner?" and the discard-rule
+picker both sit *below* the start button on purpose: the rule is already chosen (it came from the
+menu, or from last time), so changing it is the exception, not a step on the way to the deal. The
+guest sees the same line read-only, from `state.takeRule` in the host's broadcast — and nothing at
+all until that broadcast lands, rather than a guess from their own setting.
 
 **Once the channel opens:**
 
@@ -537,11 +598,14 @@ component tests and no jsdom.
 
 - `src/lib/game/engine.test.ts` — rules invariants, built from tiny hand-crafted states
   (`D`/`RM`/`HZ`/`SF` builders at the top of the file). Reuse those helpers.
-- `src/lib/game/ai.test.ts` — self-play across 40 seeds (hands terminate, trips complete),
-  plus hand-built states asserting the AI won't gift a useful card away.
+- `src/lib/game/ai.test.ts` — self-play across 40 seeds under *both* discard rules (hands
+  terminate, trips complete), plus hand-built states asserting the AI won't gift a useful
+  card away in robber mode, that it stops paying for denial under classic rules, and that it
+  claims a thrown-away hazard only when it holds no attack of its own.
 - `src/lib/game/text.test.ts` — the "You drive" / "AI drives" conjugation.
-- `src/lib/net/*.test.ts` — codec round-trips, QR encoding, redaction, host validation of
-  guest moves, the hello/name handshake, the heartbeat cadence and which connection states are
+- `src/lib/net/*.test.ts` — codec round-trips, QR encoding, redaction (including that
+  `takeRule` reaches the guest), host validation of guest moves (including a take refused
+  under classic rules), the hello/name handshake, the heartbeat cadence and which connection states are
   final, the match id and the saved-session rules (`resume.test.ts`), the invitation hash and
   mutual-invite tie-break, and the signal endpoint — allocate, re-offer, answer, delete, size
   cap — against an in-memory `@netlify/blobs` mock.

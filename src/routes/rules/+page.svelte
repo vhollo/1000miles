@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { base } from '$app/paths';
 	import { HAZARD_META, REMEDY_META, SAFETY_META, type Hazard, type Remedy, type Safety } from '$lib/game/cards';
-
 	const hazards = Object.keys(HAZARD_META) as Hazard[];
 	const remedies = Object.keys(REMEDY_META) as Remedy[];
 	const safeties = Object.keys(SAFETY_META) as Safety[];
@@ -32,18 +31,32 @@
 	</section>
 
 	<section class="mt-4 rounded-2xl border-2 border-amber-200 bg-amber-50 p-4">
-		<h2 class="font-display text-lg font-extrabold text-amber-600">🗑️ House rule — Take the discard</h2>
+		<h2 class="font-display text-lg font-extrabold text-amber-600">
+			🗑️ The discard pile — two ways to play
+		</h2>
 		<p class="mt-1 text-sm text-asphalt/75">
-			If your opponent discards a card <em>you</em> can play, tap the discard pile and confirm to
-			play it <strong>straight off the pile</strong> — the miles go on your road, the remedy onto
-			your table. That play is <strong>your move for the turn</strong>. It cost you nothing from
-			hand, so you pay by <strong>starting your next turn without a draw</strong>.
+			Whoever starts the game picks one of these before the deal, and it holds for the whole match.
+			While a game is running, a <strong>ROBBER</strong> badge at the top of the board is what tells
+			you taking is on.
+		</p>
+
+		<p class="mt-3 text-sm text-asphalt/75">
+			<strong>📕 Classic rules.</strong> The original card game: a card that has been discarded is
+			out of play. The pile only ever grows.
+		</p>
+
+		<p class="mt-3 text-sm text-asphalt/75">
+			<strong>🥷 Robber mode.</strong> If your opponent discards a card you can use, tap the
+			discard pile and confirm to play it <strong>straight off the pile</strong> — the miles go on
+			your road, the remedy onto your table, and a <strong>hazard goes at them</strong>. That play
+			is <strong>your move for the turn</strong>. It cost you nothing from hand, so you pay by
+			<strong>starting your next turn without a draw</strong>.
 		</p>
 		<p class="mt-2 text-xs text-asphalt/70">
 			Only the card they just threw away, only while it's still on top, and only if it's legal for
-			you right now — mileage, remedies and safeties. Their discarded hazards stay in the bin. Once
-			the deck runs dry there's no draw left to forfeit, so it's free — which is exactly when the
-			card you need is the one they just binned.
+			you the moment you take it — a hazard needs them to be hittable with it right now. You can
+			never reclaim your own discard. Once the deck runs dry there's no draw left to forfeit, so
+			it's free — which is exactly when the card you need is the one they just binned.
 		</p>
 	</section>
 

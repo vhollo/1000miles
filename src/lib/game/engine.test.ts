@@ -15,7 +15,14 @@ import {
 	isSpeedLimited,
 	totalMiles
 } from './rules';
-import { applyMove, createGame, legalMoves, nextHand, takeableDiscard } from './engine';
+import {
+	activePlayer,
+	applyMove,
+	createGame,
+	legalMoves,
+	nextHand,
+	takeableDiscard
+} from './engine';
 import type { GameState, PlayerState } from './state';
 import { computeScore } from './scoring';
 
@@ -56,9 +63,16 @@ function miles(total: number): Card[] {
 	return out;
 }
 
+/**
+ * A hand-built state. `takeRule` defaults to `'any'` — robber mode — because
+ * most of what is asserted here is about taking the discard; the cases for the
+ * original rule pass `takeRule: 'none'` themselves. The app's own default is
+ * the opposite (`DEFAULT_TAKE_RULE`), and `createGame` is asserted separately.
+ */
 function state(p0: PlayerState, p1: PlayerState, over: Partial<GameState> = {}): GameState {
 	return {
 		mode: '2p',
+		takeRule: 'any',
 		seed: 1,
 		players: [p0, p1],
 		current: 0,
@@ -356,9 +370,9 @@ describe('match', () => {
 	});
 });
 
-/* ---- house rule: taking the opponent's discard -------------------------- */
+/* ---- robber mode: taking the opponent's discard ------------------------- */
 
-describe('discard take (house rule)', () => {
+describe('discard take (robber mode)', () => {
 	/** P1 has just discarded `card`; it is now P0's turn, with a live draw pile. */
 	function afterOpponentDiscard(card: Card, p0: PlayerState, over: Partial<GameState> = {}) {
 		return state(p0, player({ id: 1 }), {
@@ -469,13 +483,63 @@ describe('discard take (house rule)', () => {
 		);
 	});
 
-	it('never offers a discarded hazard as ammunition', () => {
-		// P1 is rolling, so the Stop would be a legal attack from hand — but a
-		// hazard in the bin stays in the bin.
-		const s = afterOpponentDiscard(HZ('stop'), player({ id: 0, battle: [RM('roll')] }));
+	/** P1 has thrown away a Stop, and P1 is rolling — so it can be fired back. */
+	function discardedStop(over: Partial<GameState> = {}) {
+		const s = afterOpponentDiscard(HZ('stop'), player({ id: 0, battle: [RM('roll')] }), over);
 		s.players[1] = player({ id: 1, battle: [RM('roll')] });
+		return s;
+	}
+
+	it('offers a discarded hazard as ammunition, against a hittable opponent', () => {
+		const s = discardedStop();
+		expect(takeableDiscard(s)?.id).toBe('hz-stop-0');
+		expect(legalMoves(s)).toContainEqual({ type: 'takeDiscard', cardId: 'hz-stop-0' });
+	});
+
+	it('fires a claimed hazard at the opponent and ends the turn', () => {
+		const s = discardedStop();
+		const next = applyMove(s, { type: 'takeDiscard', cardId: 'hz-stop-0' });
+
+		expect(next.players[1].battle.at(-1)).toEqual(HZ('stop')); // it landed on them
+		// The log says where the card came from, as it does for every other take.
+		expect(next.log.at(-1)?.text).toContain('from the discard pile');
+		expect(next.discardPile).toEqual([]); // it came off the pile
+		expect(next.players[0].skipsDraw).toBe(true); // paid next turn
+		expect(next.current).toBe(1);
+	});
+
+	it('refuses a discarded hazard the opponent cannot be hit with', () => {
+		// P1 is already stopped, so a second Stop is not a legal attack — and the
+		// forfeited draw must not be booked for a play that never happens.
+		const s = discardedStop();
+		s.players[1] = player({ id: 1, battle: [RM('roll'), HZ('stop', 1)] });
 		expect(takeableDiscard(s)).toBeNull();
-		expect(legalMoves(s).some((m) => m.type === 'takeDiscard')).toBe(false);
+
+		const same = applyMove(s, { type: 'takeDiscard', cardId: 'hz-stop-0' });
+		expect(same.discardPile).toHaveLength(1);
+		expect(same.players[0].skipsDraw).toBe(false);
+		expect(same.current).toBe(0);
+	});
+
+	it('refuses a discarded hazard the opponent is immune to', () => {
+		const s = discardedStop();
+		s.players[1] = player({ id: 1, battle: [RM('roll')], safeties: ['rightOfWay'] });
+		expect(takeableDiscard(s)).toBeNull();
+	});
+
+	it('lets the victim answer a claimed hazard with a Coup Fourré', () => {
+		const s = discardedStop();
+		s.players[1] = player({ id: 1, battle: [RM('roll')], hand: [SF('rightOfWay')] });
+		const attacked = applyMove(s, { type: 'takeDiscard', cardId: 'hz-stop-0' });
+		expect(attacked.phase).toBe('coupFourre');
+		expect(activePlayer(attacked)).toBe(1);
+
+		const countered = applyMove(attacked, { type: 'coupFourre', cardId: 'sf-rightOfWay' });
+		expect(countered.players[1].coupsFourres).toBe(1);
+		// The nullified hazard goes back where it was taken from, and the price of
+		// taking it stands whether or not the attack landed.
+		expect(countered.discardPile.map((c) => c.id)).toEqual(['hz-stop-0']);
+		expect(countered.players[0].skipsDraw).toBe(true);
 	});
 
 	it('does not let a player reclaim their own discard', () => {
@@ -513,5 +577,73 @@ describe('discard take (house rule)', () => {
 		expect(next.current).toBe(0); // safeties grant an extra turn…
 		expect(next.drawPile.length).toBe(deck); // …whose draw is the debt
 		expect(next.players[0].skipsDraw).toBe(false); // settled
+	});
+});
+
+/* ---- classic rules: a discard is out of play ---------------------------- */
+
+describe('classic rules (takeRule: none)', () => {
+	/** P1 has just discarded the Gasoline that P0 is waiting for. */
+	function afterGiftDiscard(over: Partial<GameState> = {}) {
+		return state(player({ id: 0, battle: [HZ('outOfGas')] }), player({ id: 1 }), {
+			takeRule: 'none',
+			current: 0,
+			drawPile: [D(75, 8), D(100, 9)],
+			discardPile: [RM('gasoline')],
+			lastDiscard: { by: 1, cardId: 'rm-gasoline-0' },
+			...over
+		});
+	}
+
+	it('never offers the take, however useful the card is', () => {
+		const s = afterGiftDiscard();
+		expect(takeableDiscard(s)).toBeNull();
+		expect(legalMoves(s).some((m) => m.type === 'takeDiscard')).toBe(false);
+	});
+
+	it('ignores a take asked for anyway, and books no forfeited draw', () => {
+		const s = afterGiftDiscard();
+		const next = applyMove(s, { type: 'takeDiscard', cardId: 'rm-gasoline-0' });
+		expect(next.discardPile.map((c) => c.id)).toEqual(['rm-gasoline-0']);
+		expect(next.players[0].battle).toEqual([HZ('outOfGas')]);
+		expect(next.players[0].skipsDraw).toBe(false);
+		expect(next.current).toBe(0); // nothing happened at all
+	});
+
+	it('does not offer a discarded hazard either', () => {
+		const s = afterGiftDiscard({
+			discardPile: [HZ('stop')],
+			lastDiscard: { by: 1, cardId: 'hz-stop-0' }
+		});
+		s.players[0] = player({ id: 0, battle: [RM('roll')] });
+		s.players[1] = player({ id: 1, battle: [RM('roll')] });
+		expect(takeableDiscard(s)).toBeNull();
+	});
+
+	it('ends the hand for an empty-handed player with the deck spent', () => {
+		// The mirror of the robber-mode case: P0 throws away the one card that
+		// would restart P1, and with no way to claim it the hand is over.
+		const s = state(
+			player({ id: 0, hand: [RM('gasoline')] }),
+			player({ id: 1, hand: [], battle: [HZ('outOfGas')] }),
+			{ takeRule: 'none', current: 0, drawPile: [] }
+		);
+		const next = applyMove(s, { type: 'discard', cardId: 'rm-gasoline-0' });
+
+		expect(takeableDiscard(next)).toBeNull();
+		expect(next.phase).toBe('gameOver');
+		expect(legalMoves(next)).toEqual([]);
+	});
+
+	it('is the rule a game gets by default, and survives into the next hand', () => {
+		const fresh = createGame({ mode: '1p' });
+		expect(fresh.takeRule).toBe('none');
+		expect(nextHand({ ...fresh, phase: 'gameOver' }).takeRule).toBe('none');
+	});
+
+	it('carries robber mode into the next hand too', () => {
+		const robber = createGame({ mode: '1p', takeRule: 'any' });
+		expect(robber.takeRule).toBe('any');
+		expect(nextHand({ ...robber, phase: 'gameOver' }).takeRule).toBe('any');
 	});
 });

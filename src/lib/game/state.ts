@@ -20,7 +20,7 @@ export interface PlayerState {
 	/** How many 200-mile cards played (max 2 per player). */
 	twoHundredsPlayed: number;
 	/**
-	 * House rule: this player took the opponent's discard and owes a draw for it,
+	 * Robber mode: this player took the opponent's discard and owes a draw for it,
 	 * so their next turn starts without one. Cleared as soon as it is paid.
 	 */
 	skipsDraw: boolean;
@@ -28,7 +28,21 @@ export interface PlayerState {
 
 export type Phase = 'play' | 'coupFourre' | 'gameOver';
 
-/** Who put the current top card on the discard pile (house rule: taking it). */
+/**
+ * Whether a player may claim the card their opponent just discarded.
+ *
+ * - `'none'` — the original card game: a discarded card is out of play.
+ * - `'any'` — "robber" mode: any discarded card may be claimed, hazards
+ *   included, so long as the claimer can legally play it the moment they take
+ *   it (taking *is* playing it, straight off the pile — see `takeableDiscard`).
+ *
+ * Set by whoever starts the game, before the deal, and fixed for the whole
+ * match. It is part of `GameState` so an online guest learns it from the
+ * host's broadcast rather than being told separately.
+ */
+export type TakeRule = 'none' | 'any';
+
+/** Who put the current top card on the discard pile (robber mode: taking it). */
 export interface LastDiscard {
 	by: PlayerIndex;
 	cardId: string;
@@ -50,6 +64,8 @@ export interface LogEntry {
 
 export interface GameState {
 	mode: '1p' | '2p';
+	/** Which discard-taking rule this match is played under. */
+	takeRule: TakeRule;
 	seed: number;
 	players: [PlayerState, PlayerState];
 	current: PlayerIndex;
@@ -58,8 +74,9 @@ export interface GameState {
 	phase: Phase;
 	pending: PendingHazard | null;
 	/**
-	 * The most recent *discard* (house rule). While this still matches the top of
-	 * `discardPile`, the other player may trade for that card — see `takeableDiscard`.
+	 * The most recent *discard*. While this still matches the top of
+	 * `discardPile`, and `takeRule` is not `'none'`, the other player may trade
+	 * for that card — see `takeableDiscard`.
 	 */
 	lastDiscard: LastDiscard | null;
 	winner: PlayerIndex | null;
@@ -82,7 +99,7 @@ export interface GameState {
 export type Move =
 	| { type: 'play'; cardId: string; target?: PlayerIndex }
 	| { type: 'discard'; cardId: string }
-	/** House rule: take the opponent's discard, at the cost of next turn's draw. */
+	/** Robber mode: take the opponent's discard, at the cost of next turn's draw. */
 	| { type: 'takeDiscard'; cardId: string }
 	| { type: 'coupFourre'; cardId: string }
 	| { type: 'declineCoupFourre' };

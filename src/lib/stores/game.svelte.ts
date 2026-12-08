@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
 import {
+	DEFAULT_TAKE_RULE,
 	activePlayer,
 	applyMove,
 	createGame,
@@ -10,7 +11,7 @@ import {
 } from '$lib/game/engine';
 import { chooseMove } from '$lib/game/ai';
 import type { Card } from '$lib/game/cards';
-import type { GameState, Move, PlayerIndex } from '$lib/game/state';
+import type { GameState, Move, PlayerIndex, TakeRule } from '$lib/game/state';
 import { createGuest, createHost } from '$lib/net/peer';
 import { extractCode } from '$lib/net/codec';
 import {
@@ -42,6 +43,12 @@ import { HELLO_GRACE_MS, readHello, settleNames, type Hello } from '$lib/net/han
 import { liveness } from '$lib/net/liveness';
 
 const STORAGE_KEY = 'millebornes:save:v1';
+/**
+ * The chosen discard rule, kept apart from the saved game: it is a standing
+ * preference of this device, so it outlives any single match (and `clear()`,
+ * which throws the game away).
+ */
+const RULE_KEY = 'millebornes:rule:v1';
 const AI_DELAY = 750; // ms between AI moves, so the table is readable
 /** Names used before the peers have introduced themselves. */
 const ONLINE_NAMES: [string, string] = ['Host', 'Guest'];
@@ -55,6 +62,12 @@ const CONNECT_TIMEOUT_MS = 20_000;
 const MAX_REJOIN_TRIES = 5;
 
 export type Role = 'host' | 'guest' | null;
+
+/** The remembered discard rule, or the default when nothing is stored yet. */
+function storedTakeRule(): TakeRule {
+	if (!browser) return DEFAULT_TAKE_RULE;
+	return localStorage.getItem(RULE_KEY) === 'any' ? 'any' : DEFAULT_TAKE_RULE;
+}
 
 /**
  * Where the connection stands.
@@ -74,6 +87,12 @@ export class GameStore {
 	state = $state<GameState | null>(null);
 	/** True while the AI is about to move (drives a "thinking" indicator). */
 	thinking = $state(false);
+	/**
+	 * The rule the *next* game started on this device will be dealt under, as
+	 * chosen by whoever starts it. A game in progress carries its own rule in
+	 * `state.takeRule`, which is what the engine and the board read.
+	 */
+	takeRule = $state<TakeRule>(storedTakeRule());
 
 	/* online */
 	role = $state<Role>(null);
@@ -171,7 +190,7 @@ export class GameStore {
 	}
 
 	/**
-	 * House rule: the card the opponent just discarded, when the player to move
+	 * Robber mode: the card the opponent just discarded, when the player to move
 	 * may claim it. `null` whenever the rule doesn't apply right now.
 	 */
 	get takeable(): Card | null {
@@ -195,13 +214,33 @@ export class GameStore {
 
 	/* ---- offline commands ---- */
 
-	newGame(mode: '1p' | '2p', names?: [string, string]): void {
+	newGame(mode: '1p' | '2p', names?: [string, string], takeRule = this.takeRule): void {
 		this.#resetOnline();
 		this.#cancelAI();
 		this.#gen++;
-		this.state = createGame({ mode, names });
+		this.state = createGame({ mode, names, takeRule });
 		this.#persist();
 		this.#scheduleAI();
+	}
+
+	/**
+	 * Choose the discard rule for the game about to start. Remembered for next
+	 * time, and — in the online lobby, where the host has already dealt by the
+	 * time the choice is made — written into the dealt hand and broadcast, so
+	 * the guest's board offers the same thing the host's does.
+	 *
+	 * Refused once the match is under way: the rule a hand is played under must
+	 * not change mid-hand, and only the host decides it.
+	 */
+	setTakeRule(rule: TakeRule): void {
+		if (this.started) return;
+		if (this.role === 'guest') return;
+		this.takeRule = rule;
+		if (browser) localStorage.setItem(RULE_KEY, rule);
+		if (!this.state) return;
+		this.state.takeRule = rule;
+		if (this.role === 'host') this.#broadcast();
+		else this.#persist();
 	}
 
 	/** Restore an in-progress offline game from localStorage. */
@@ -276,12 +315,18 @@ export class GameStore {
 			const names = this.state
 				? ([this.state.players[0].name, this.state.players[1].name] as [string, string])
 				: ONLINE_NAMES;
-			this.state = createGame({ mode: '2p', names });
+			// A rematch is the same two people agreeing to play again, so it keeps
+			// the rule they were just playing under.
+			this.state = createGame({ mode: '2p', names, takeRule: this.state?.takeRule });
 			this.#broadcast();
 		} else if (this.role === 'guest') {
 			this.#transport?.send({ t: 'rematch' });
 		} else if (this.state) {
-			this.newGame(this.state.mode, [this.state.players[0].name, this.state.players[1].name]);
+			this.newGame(
+				this.state.mode,
+				[this.state.players[0].name, this.state.players[1].name],
+				this.state.takeRule
+			);
 		}
 	}
 
@@ -565,7 +610,7 @@ export class GameStore {
 		const names = this.peer
 			? settleNames(this.identity.name, this.peer)
 			: settleNames(this.identity.name, null);
-		this.state = createGame({ mode: '2p', names });
+		this.state = createGame({ mode: '2p', names, takeRule: this.takeRule });
 		this.#broadcast();
 	}
 
@@ -1150,6 +1195,9 @@ function migrateState(s: GameState): GameState {
 	if (typeof s.hand !== 'number') s.hand = 1;
 	if (s.matchWinner === undefined) s.matchWinner = null;
 	if (s.lastDiscard === undefined) s.lastDiscard = null;
+	// A save or a peer from before the rule was a choice was played with taking
+	// switched on, so that is the rule it keeps.
+	if (s.takeRule !== 'none' && s.takeRule !== 'any') s.takeRule = 'any';
 	for (const p of s.players) if (p.skipsDraw === undefined) p.skipsDraw = false;
 	return s;
 }

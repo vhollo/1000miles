@@ -4,6 +4,7 @@
 	import { pushSupported } from '$lib/push/client';
 	import LinkDot from './LinkDot.svelte';
 	import PushToggle from './PushToggle.svelte';
+	import RulePicker from './RulePicker.svelte';
 
 	let saving = $state(false);
 	let saved = $state(false);
@@ -17,6 +18,14 @@
 	// A peer on an older build never introduces itself; there is nothing to save
 	// and nobody to invite later, so the lobby just gets out of the way.
 	let oldBuild = $derived(game.namesSettled && !peer);
+
+	/**
+	 * The rule this match will be played under. The host has already dealt by
+	 * the time the lobby renders, so this is the dealt hand's own rule; until
+	 * the host's first broadcast reaches the guest there is nothing truthful to
+	 * show, and the line stays away rather than guessing from our own setting.
+	 */
+	let matchRule = $derived(game.state?.takeRule);
 
 	/**
 	 * The guest is ready by virtue of being here: arriving in the lobby is the
@@ -90,6 +99,11 @@
 			>
 				▶ Start the game
 			</button>
+			{#if matchRule}
+				<div class="rounded-xl border-2 border-white/15 bg-white/5 px-3 py-2 backdrop-blur-sm">
+					<RulePicker rule={matchRule} compact />
+				</div>
+			{/if}
 		{:else}
 			<div class="flex items-center justify-center gap-2 text-white/50">
 				<span class="h-3 w-3 animate-ping rounded-full bg-amber-400"></span>
@@ -97,6 +111,9 @@
 					Waiting for {peer?.name ?? 'the host'} to start…
 				</span>
 			</div>
+			{#if matchRule}
+				<RulePicker rule={matchRule} fixed />
+			{/if}
 		{/if}
 
 		{#if peer && !known && !saved}

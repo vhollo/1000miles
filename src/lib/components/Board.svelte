@@ -99,8 +99,14 @@
 	// in which case "play or discard" is a lie and discarding is the only move.
 	const nothingPlayable = $derived(interactive && game.playableIds.size === 0);
 
-	// House rule — play the opponent's discard instead of a card of our own.
+	// Robber mode — play the opponent's discard instead of a card of our own.
 	const takeable = $derived(interactive ? game.takeable : null);
+	/**
+	 * A hazard taken off the pile is fired at the opponent, not added to our own
+	 * road, so every label for the take has to say "attack" rather than "play" —
+	 * the same wording the hand uses for a hazard of our own.
+	 */
+	const takeIsAttack = $derived(takeable?.kind === 'hazard');
 
 	// It spends the turn and next turn's draw, so it asks first rather than
 	// firing on the tap.
@@ -198,7 +204,9 @@
 						playable={!!takeable}
 						selected={takePending}
 						label={takeable
-							? `Play ${cardMeta(discardTop).label} from the discard pile`
+							? takeIsAttack
+								? `Attack ${opp.name} with ${cardMeta(discardTop).label} from the discard pile`
+								: `Play ${cardMeta(discardTop).label} from the discard pile`
 							: cardMeta(discardTop).label}
 						onclick={takeable
 							? () => ((takePending = !takePending), (selectedId = null))
@@ -209,7 +217,7 @@
 							class="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 animate-bounce rounded-full
 								bg-amber-300 px-1.5 py-px text-[0.55rem] font-black uppercase tracking-wide text-asphalt shadow"
 						>
-							play
+							{takeIsAttack ? 'attack' : 'play'}
 						</span>
 					{/if}
 				</div>
@@ -244,11 +252,14 @@
 				{interactive && (takePending || (selectedCard && whyNotPlayable)) ? '' : 'invisible'}"
 		>
 			{#if takePending && s.drawPile.length === 0}
-				<strong class="text-emerald-300">Take and use the dropped card</strong> — this is your
-				move; the deck is empty, so it costs nothing more.
+				<strong class="text-emerald-300">
+					{takeIsAttack ? 'Take the dropped hazard and fire it' : 'Take and use the dropped card'}
+				</strong> — this is your move; the deck is empty, so it costs nothing more.
 			{:else if takePending}
-				<strong class="text-white">Take and use the dropped card</strong> — this is your move, and
-				you'll <strong class="text-rose-300">start your next turn without a draw</strong>.
+				<strong class="text-white">
+					{takeIsAttack ? 'Take the dropped hazard and fire it' : 'Take and use the dropped card'}
+				</strong> — this is your move, and you'll
+				<strong class="text-rose-300">start your next turn without a draw</strong>.
 			{:else}
 				{whyNotPlayable ?? ' '}
 			{/if}
@@ -260,7 +271,7 @@
 					class="rounded-xl border-2 border-mb-blue bg-mb-blue px-4 py-2 font-display text-sm font-black text-white shadow-[0_3px_0_#102f6e]
 						transition active:translate-y-0.5 active:shadow-none"
 				>
-					Play the {cardMeta(takeable).label}
+					{takeIsAttack ? `Attack ${opp.name}` : `Play the ${cardMeta(takeable).label}`}
 				</button>
 				<button
 					onclick={() => (takePending = false)}
@@ -295,7 +306,7 @@
 			</div>
 		{:else if interactive && takeable}
 			<p class="text-center text-[0.7rem] font-semibold uppercase tracking-widest text-amber-300">
-				tap the discard pile to play that {cardMeta(takeable).label}
+				tap the discard pile to {takeIsAttack ? 'attack with' : 'play'} that {cardMeta(takeable).label}
 			</p>
 		{:else if nothingPlayable}
 			<p class="text-center text-[0.7rem] font-semibold uppercase tracking-widest text-white/40">
