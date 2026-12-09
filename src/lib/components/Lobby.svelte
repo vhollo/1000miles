@@ -12,7 +12,7 @@
 
 	let peer = $derived(game.peer);
 	let known = $derived(peer ? partners.byPeerId(peer.peerId) : undefined);
-	let theySavedUs = $derived(!!known?.theirToken);
+	let theySavedUs = $derived(!!game.peerToken || !!known?.theirToken);
 	let isHost = $derived(game.role === 'host');
 
 	// A peer on an older build never introduces itself; there is nothing to save
@@ -37,13 +37,49 @@
 		if (!isHost && game.connected) game.markReady();
 	});
 
-	// The peer handed us the right to invite them — store it against them.
-	$effect(() => {
-		const token = game.peerToken;
+	/**
+	 * The peer handed us the right to invite them — store it against them, but
+	 * only once they are someone we have chosen to remember. The saved list is
+	 * the people *we* saved, not the people who saved us: creating a record for
+	 * them here took this card off the screen before its button was ever
+	 * pressed, so we never issued a token of our own and they were left unable
+	 * to invite us back. Until we save them the token waits in `game.peerToken`,
+	 * and `savePartner` writes it in.
+	 */
+	function keepPeerToken() {
 		const id = peer?.peerId;
-		if (!token || !id) return;
-		partners.save(id, peer!.name);
+		const token = game.peerToken;
+		const current = id ? partners.byPeerId(id) : undefined;
+		if (!id || !token || !current || current.theirToken === token) return;
 		partners.patch(id, { theirToken: token });
+	}
+
+	$effect(keepPeerToken);
+
+	/**
+	 * A partner we have saved should be holding our invite token. If they are
+	 * not — notifications were off when we saved them, or an earlier build of
+	 * this screen hid the save button before we ever issued one — then meeting
+	 * them again is the chance to hand one over, with no second tap to ask for:
+	 * saving them was the permission. `issuing` keeps two overlapping runs from
+	 * minting two tokens for the same partner.
+	 */
+	let issuing = false;
+
+	$effect(() => {
+		const id = known?.peerId;
+		if (!id || known!.ourToken || saving || issuing || !game.connected) return;
+		issuing = true;
+		void partners
+			.issueToken(id)
+			.then((token) => {
+				if (!token) return;
+				game.sendPartnerToken(token);
+				couldNotInvite = false;
+			})
+			.finally(() => {
+				issuing = false;
+			});
 	});
 
 	/**
@@ -56,6 +92,7 @@
 		saving = true;
 		partners.save(peer.peerId, peer.name);
 		partners.markPlayed(peer.peerId);
+		keepPeerToken();
 
 		const token = await partners.issueToken(peer.peerId);
 		if (token) game.sendPartnerToken(token);
@@ -120,7 +157,12 @@
 			<div class="rounded-2xl border-2 border-white/20 bg-white/10 p-4 backdrop-blur-sm">
 				<p class="font-display font-black text-white">Save {peer.name} as a partner?</p>
 				<p class="mt-1 mb-3 text-sm text-white/60">
-					Then either of you can start the next game with one tap, without swapping codes.
+					{#if theySavedUs}
+						They have saved you. Save them too, and either of you can start the next game
+						with one tap, without swapping codes.
+					{:else}
+						Then either of you can start the next game with one tap, without swapping codes.
+					{/if}
 				</p>
 				<button
 					onclick={savePartner}

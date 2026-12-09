@@ -67,6 +67,14 @@ describe('partners file', () => {
 		expect(file.partners[0].theirToken).toBe('tok'); // the capability survives
 	});
 
+	it('ignores a patch for someone not on the list', () => {
+		// What lets the lobby hold an incoming invite token until the person
+		// actually saves that partner: patching a peer we have not saved must
+		// not quietly add them.
+		const file = patchPartner(emptyFile(), 'peer-1', { theirToken: 'tok' });
+		expect(file.partners).toEqual([]);
+	});
+
 	it('trims hostile nicknames on the way in', () => {
 		const file = upsertPartner(emptyFile(), 'peer-1', 'A'.repeat(80));
 		expect(file.partners[0].name).toHaveLength(24);

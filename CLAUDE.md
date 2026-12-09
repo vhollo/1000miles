@@ -546,6 +546,14 @@ their invitation to us was never delivered at all.
 
 Things to preserve when touching this:
 
+- **Being saved by someone is not the same as saving them.** An incoming
+  `{ t: 'partner', token }` is written onto a partner record that already exists and never
+  creates one (`keepPeerToken` in `Lobby.svelte`); otherwise the lobby's "Save partner?"
+  card disappears before its button is pressed, we never issue a token of our own, and the
+  other side can never invite us. Until we save them the token waits in `game.peerToken`.
+  The repair for a pairing left half-finished: a saved partner holding no `ourToken` is
+  issued one the next time we meet them, with no second tap — saving them was already the
+  permission.
 - **Tokens are stored hashed** (`hashKey`), so a dump of the store yields no working
   capability. The device record and the token record are separate blobs on purpose.
 - **A recycled room code must not point at a stranger.** Codes are four digits and get
