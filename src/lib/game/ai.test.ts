@@ -43,7 +43,7 @@ function miles(total: number): Card[] {
 
 /**
  * The AI (player 1) to move, stuck under an accident it cannot remedy.
- * `takeRule` defaults to robber mode, which is the rule under which a discard
+ * `takeRule` defaults to Scavenger mode, which is the rule under which a discard
  * is also a gift and most of these cases have anything to weigh.
  */
 function stuckAI(hand: Card[], human: PlayerState, takeRule: TakeRule = 'any'): GameState {
@@ -101,7 +101,7 @@ describe.each(['none', 'any'] as TakeRule[])('AI self-play (takeRule: %s)', (tak
 	}, 20000);
 });
 
-describe('AI discards (robber mode: the opponent may claim them)', () => {
+describe('AI discards (Scavenger mode: the opponent may claim them)', () => {
 	it('keeps End of Limit rather than handing it to a speed-limited human', () => {
 		const human = player({
 			id: 0,
@@ -149,7 +149,7 @@ describe('AI discards (robber mode: the opponent may claim them)', () => {
 		const move = chooseMove(s);
 
 		expect(move).toEqual({ type: 'discard', cardId: 'hz-stop-0' });
-		// Not a gift even in robber mode: a blocking hazard is already on them,
+		// Not a gift even in Scavenger mode: a blocking hazard is already on them,
 		// so a second one is no legal attack and the Stop cannot be claimed.
 		expect(giftAfter(s, move)).toBeNull();
 	});

@@ -8,9 +8,10 @@ Guidance for AI assistants working in this repository.
 Two players race to exactly 1000 miles across a multi-hand match (first to 3000 points).
 
 Every match is played under one of **two discard rules**, chosen before the deal by whoever
-starts the game and fixed for the whole match (`GameState.takeRule`): `'none'` is the
-original card game, where a discarded card is out of play, and `'any'` is "robber mode",
-where any card the opponent discards can be claimed. See "The discard rule" below.
+starts the game and fixed for the whole match (`GameState.takeRule`): `'none'` is **Classic
+rules**, the original card game, where a discarded card is out of play, and `'any'` is
+**Scavenger**, where the top card of the discard pile can be claimed. See "The discard
+rule" below.
 
 Three ways to play:
 
@@ -156,23 +157,41 @@ their references is safe and much cheaper. Preserve that property — if you eve
 
 ### The discard rule
 
-`GameState.takeRule` is `'none'` (the original card game) or `'any'` (robber mode), set once
-before the deal and carried by `nextHand` through every hand of the match. It is a state
-field rather than a setting on the side for one reason: it rides along with the host's
-normal broadcast, so an online guest learns it with no new `NetMessage` variant.
+`GameState.takeRule` is `'none'` (Classic rules) or `'any'` (Scavenger), set once before the
+deal and carried by `nextHand` through every hand of the match. It is a state field rather
+than a setting on the side for one reason: it rides along with the host's normal broadcast,
+so an online guest learns it with no new `NetMessage` variant.
+
+**The values name the mechanic, not the mode.** "Scavenger" is the player-facing name and
+has been renamed once already (it shipped as "robber mode"), so the two are kept apart and
+the next rename touches only the UI strings. `'none'` must keep its spelling for a different
+reason: a peer on an older build reads this field and treats any value it does not recognise
+as taking being *on*, so only `'none'` reads correctly there.
 
 **`takeableDiscard` is the whole of the enforcement.** It returns `null` outright under
 `'none'`, which is what makes `legalMoves` offer no take, the host reject one from a guest,
 the AI never see the option, and the board draw no affordance. Don't re-check the rule
 anywhere else; ask `takeableDiscard`.
 
-Under `'any'` the limits left are structural, not about the card's type: the top of the
-pile, still the card the *opponent* discarded, and legal to play the moment it is taken —
-because taking it *is* playing it, straight off the pile. For a hazard that means the
-opponent must be attackable with it right now; `takeableDiscard` and `playCard` must agree
-on who the victim is (both use `other(current)`), or `doTakeDiscard` would charge the
-forfeited draw for a play that is then rejected. Reclaiming your own discard stays out in
-both modes — discard-and-take-back is a pass a player could stall on forever.
+Under `'any'` exactly one condition is left, and it is not about who put the card there:
+**the top of the pile, if the player to move can legally play it this instant** — because
+taking it *is* playing it, straight off the pile. So the window is not tied to the last
+discard. Your own discard is as claimable as the opponent's, and the card underneath comes
+back into play the moment the one above it is taken; a card buried by a later discard is out
+of reach until it surfaces again. For a hazard, "playable" means the opponent is attackable
+with it right now, and `takeableDiscard` and `playCard` must agree on who the victim is
+(both use `other(current)`), or `doTakeDiscard` would charge the forfeited draw for a play
+that is then rejected.
+
+**No ownership test is needed, and adding one back would be a mistake.** A take is a play:
+the card leaves the pile and lands in front of someone, so discarding a card and claiming it
+back is not a pass but a slow, expensive way to play it — a whole turn, plus next turn's
+draw. Every take strictly shrinks the pile, which is also why self-play still terminates.
+
+`lastDiscard` is **write-only** in this build. Nothing reads it; it is kept because a peer on
+the build before Scavenger mode does read it, and would offer its player no take at all
+without it. That older peer then plays by the narrower rule it knows, which only ever asks
+for takes this build also allows. Drop the field once those peers are gone.
 
 Three consequences worth knowing before touching this:
 
@@ -182,6 +201,10 @@ Three consequences worth knowing before touching this:
 - **The stalemate checks consult it.** `startTurn` and `advanceTurn` both ask
   `takeableDiscard` before skipping an empty-handed player with a spent deck, so the same
   position ends the hand under `'none'` and carries on under `'any'`.
+- **A hazard can reach the pile without being discarded** — a nullified Coup Fourré, or one
+  a safety swept off a tableau. None of these needs a special case: in every one, the only
+  player who could be attacked with that hazard is the one who just revealed the safety
+  covering it, so `canAttackWith` says no and it is not takeable.
 - **Old saves and older-build peers get `'any'`** from `migrateState`, because taking was
   always on before the rule was a choice — that is the closest match to how they were
   played. New games default to `DEFAULT_TAKE_RULE`, which is `'none'`.
@@ -194,13 +217,21 @@ it refuses once `started`, and from a guest. The choice is remembered in
 of the device. A match in progress always carries its own rule in `state.takeRule` — that is
 what the engine and the board read, never the preference.
 
+**Three places say what the rule is, and they open with the same sentence**: the picker card,
+the read-only line the guest and a running game get (`fixed`), and the matching paragraph on
+`/rules`. Nobody should have to work out whether the mode they were shown is the mode they
+are playing, so a reworded card means rewording the `/rules` paragraph in the same change.
+The cards are deliberately lopsided: Classic only names itself, since what it withholds is
+exactly the other card's sentence, and Scavenger speaks to the player ("You can take…")
+because it is the variation, not the default.
+
 ## The AI and the discard pile
 
 `chooseMove` is a ranked list of heuristics, no search. Two rules are easy to break by
-accident, both about robber mode.
+accident, both about Scavenger mode.
 
-**Every discard is also a gift** — but only under `'any'`, where the discard lands face up
-and the opponent may claim it on their next turn. `discardScore` says what a card is worth
+**Every discard is also a gift** — but only under `'any'`, where the discard goes face up on
+top of the pile and the opponent may claim it on their next turn. `discardScore` says what a card is worth
 to us; `giftRisk` says what it would be worth to them *right now* (0 when they could not
 legally play it), and the choice is the difference. The weights are deliberately on one
 scale — denial is worth a few points, not any number of them — except the card that would
@@ -608,7 +639,7 @@ component tests and no jsdom.
   (`D`/`RM`/`HZ`/`SF` builders at the top of the file). Reuse those helpers.
 - `src/lib/game/ai.test.ts` — self-play across 40 seeds under *both* discard rules (hands
   terminate, trips complete), plus hand-built states asserting the AI won't gift a useful
-  card away in robber mode, that it stops paying for denial under classic rules, and that it
+  card away in Scavenger mode, that it stops paying for denial under classic rules, and that it
   claims a thrown-away hazard only when it holds no attack of its own.
 - `src/lib/game/text.test.ts` — the "You drive" / "AI drives" conjugation.
 - `src/lib/net/*.test.ts` — codec round-trips, QR encoding, redaction (including that

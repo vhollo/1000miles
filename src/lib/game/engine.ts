@@ -218,10 +218,10 @@ function doPlay(s: GameState, cur: PlayerState, move: Extract<Move, { type: 'pla
 }
 
 /**
- * Robber mode — take: play the card the opponent just discarded, straight off
- * the pile. That play *is* your move for the turn, and because it cost you
- * nothing from hand you also forfeit next turn's draw (free once the deck is
- * spent — there is no draw left to give up).
+ * Scavenger mode — take: play the card on top of the discard pile, straight off
+ * it. That play *is* your move for the turn, and because it cost you nothing
+ * from hand you also forfeit next turn's draw (free once the deck is spent —
+ * there is no draw left to give up).
  *
  * A taken hazard can be answered with a Coup Fourré, which nullifies the attack
  * and pushes the card back onto the pile. The forfeited draw still stands: the
@@ -238,7 +238,7 @@ function doTakeDiscard(s: GameState, cur: PlayerState, cardId: string): void {
 
 /**
  * Play `card` for `cur`. `from` says where it comes from: the hand, or the top
- * of the discard pile in robber mode. Illegal plays are rejected *before*
+ * of the discard pile in Scavenger mode. Illegal plays are rejected *before*
  * the card is removed, so a rejected move leaves the state untouched.
  */
 function playCard(
@@ -427,7 +427,7 @@ function drawOne(s: GameState, p: PlayerState): Card | null {
 
 /**
  * The draw that opens a turn. A player who took the opponent's discard owes one
- * (robber mode), and pays it here — once.
+ * (Scavenger mode), and pays it here — once.
  */
 function drawForTurn(s: GameState, p: PlayerState): void {
 	if (p.skipsDraw) {
@@ -485,7 +485,7 @@ function extraTurn(s: GameState): void {
 function takeRuleLine(rule: TakeRule): string {
 	return rule === 'none'
 		? 'Classic rules — a discarded card is out of play.'
-		: 'Robber mode — any card your opponent discards can be claimed.';
+		: 'Scavenger — the top card of the discard pile can be claimed.';
 }
 
 function log(s: GameState, entry: LogEntry): void {
@@ -501,35 +501,44 @@ export function activePlayer(s: GameState): PlayerIndex {
 }
 
 /**
- * Robber mode — take. The card the opponent just discarded, when the player to
- * move may claim it against next turn's draw; otherwise `null`.
+ * Scavenger mode — take. The card on top of the discard pile, when the player
+ * to move may claim it against next turn's draw; otherwise `null`.
  *
  * Under `takeRule: 'none'` — the original card game — nothing is ever takeable
  * and this returns `null`, which is the whole of how that mode is enforced:
  * `legalMoves` then offers no take, the host rejects one from a guest, and the
  * AI never sees the option.
  *
- * Under `'any'` the only limits left are structural, not about the card's type:
- * only the *top* of the pile, only while it is still the card the *opponent*
- * discarded (any later push — a nullified Coup Fourré hazard, a hazard cleared
- * by a safety — closes the window), and only a card that is legal to play the
- * moment it is taken, because taking it *is* playing it. For a hazard that
- * means the opponent must be attackable with it right now.
+ * Under `'any'` there is exactly one condition left, and it is not about who
+ * put the card there: **the top of the pile, if you can legally play it this
+ * instant** — because taking it *is* playing it, straight off the pile. For a
+ * hazard that means the opponent must be attackable with it right now.
  *
- * Reclaiming your own discard stays out, in both modes: discarding a card and
- * taking it straight back is a pass, and a player could stall on it forever.
+ * So the window is not tied to the last discard. Whatever is on top is what is
+ * on offer: your own discard as much as theirs, and the card underneath the
+ * moment the one above it is taken away. A card buried by a later discard is
+ * out of reach until it surfaces again.
+ *
+ * This cannot be stalled on, which is why no ownership test is needed. A take
+ * is a play: the card leaves the pile and lands in front of someone, so
+ * discarding a card and claiming it back is not a pass but a slow, expensive
+ * way to play it — the turn it costs, plus next turn's draw.
+ *
+ * A hazard can also reach the pile without being discarded (a nullified Coup
+ * Fourré, a hazard a safety swept off a tableau). Those need no special case:
+ * in every one of them the only player who could be attacked with that hazard
+ * is the one who just revealed the safety covering it, so `canAttackWith` says
+ * no and the card is not takeable.
  *
  * An empty deck does *not* close the window: that is exactly the endgame where
- * the card you need is the one they just threw away. With no draw left to
+ * the card you need is the one that was thrown away. With no draw left to
  * forfeit the take is simply free.
  */
 export function takeableDiscard(s: GameState): Card | null {
 	if (s.takeRule === 'none') return null;
 	if (s.phase !== 'play') return null;
-	const last = s.lastDiscard;
-	if (!last || last.by === s.current) return null;
 	const top = s.discardPile[s.discardPile.length - 1];
-	if (!top || top.id !== last.cardId) return null;
+	if (!top) return null;
 
 	const p = s.players[s.current];
 	switch (top.kind) {
@@ -576,7 +585,7 @@ export function legalMoves(s: GameState): Move[] {
 			moves.push({ type: 'play', cardId: c.id, target: opp.id });
 		}
 	}
-	// Robber mode: claim the card the opponent threw away, against next turn's draw.
+	// Scavenger mode: claim the top of the pile, against next turn's draw.
 	const take = takeableDiscard(s);
 	if (take) moves.push({ type: 'takeDiscard', cardId: take.id });
 

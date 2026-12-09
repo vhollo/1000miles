@@ -26,7 +26,7 @@ export function chooseMove(s: GameState): Move {
 	const moves = legalMoves(s);
 	const card = (id: string): Card => me.hand.find((c) => c.id === id)!;
 
-	// Robber mode: play the opponent's discard instead of a card of our own.
+	// Scavenger mode: play the top of the discard pile instead of a card of our own.
 	// (In classic rules there is never such a move and all of this is skipped.)
 	const claim = moves.find((m) => m.type === 'takeDiscard');
 	const take = claim ? takeableDiscard(s)! : null;
@@ -162,7 +162,7 @@ function bestAttack(attacks: PlayMove[], card: (id: string) => Card): PlayMove {
  * (higher = let it go first). Mileage is graded by the points it carries, so
  * a 25 is small change we can trade away while a 200 is the card of the hand;
  * that spread is what lets `giftRisk` below trade denial against points in
- * robber mode. Under classic rules this score decides a discard on its own.
+ * Scavenger mode. Under classic rules this score decides a discard on its own.
  */
 function discardScore(c: Card, hand: Card[]): number {
 	switch (c.kind) {
@@ -183,11 +183,12 @@ function discardScore(c: Card, hand: Card[]): number {
 }
 
 /**
- * In robber mode a discard lands face up in front of an opponent who may claim
- * it on their very next turn, so every discard is also a *gift*. This scores
- * how much the card would be worth to them right now — 0 when they cannot take
- * it at all — and is subtracted from `discardScore`, so a card that is merely
- * spare to us is never thrown at a player waiting for exactly that card.
+ * In Scavenger mode a discard goes face up on top of the pile, where the
+ * opponent may claim it on their next turn, so every discard is also a *gift*.
+ * This scores how much the card would be worth to them right now — 0 when they
+ * cannot take it at all — and is subtracted from `discardScore`, so a card that
+ * is merely spare to us is never thrown at a player waiting for exactly that
+ * card.
  *
  * Under classic rules nothing can be claimed, so nothing is a gift and this is
  * flatly 0: paying for denial there would be caution against a move the rules
@@ -199,6 +200,11 @@ function discardScore(c: Card, hand: Card[]): number {
  * share `discardScore`'s scale, so a real gift sinks below the cheapest mileage
  * we are holding but still outranks the long hauls: denial is worth a few
  * points, not any number of them.
+ *
+ * Two things this deliberately does not model, both second-order and both
+ * needing a search this AI does not have: that our discard also *buries* what
+ * was under it, putting that card out of their reach, and that taking the top
+ * card ourselves uncovers the next one for them.
  */
 function giftRisk(c: Card, opp: PlayerState, me: PlayerState, rule: TakeRule): number {
 	if (rule === 'none') return 0;

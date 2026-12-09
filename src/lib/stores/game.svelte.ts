@@ -190,7 +190,7 @@ export class GameStore {
 	}
 
 	/**
-	 * Robber mode: the card the opponent just discarded, when the player to move
+	 * Scavenger mode: the card on top of the discard pile, when the player to move
 	 * may claim it. `null` whenever the rule doesn't apply right now.
 	 */
 	get takeable(): Card | null {

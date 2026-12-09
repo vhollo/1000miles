@@ -99,7 +99,7 @@
 	// in which case "play or discard" is a lie and discarding is the only move.
 	const nothingPlayable = $derived(interactive && game.playableIds.size === 0);
 
-	// Robber mode — play the opponent's discard instead of a card of our own.
+	// Scavenger mode — play the top of the discard pile instead of one of our own.
 	const takeable = $derived(interactive ? game.takeable : null);
 	/**
 	 * A hazard taken off the pile is fired at the opponent, not added to our own
@@ -253,11 +253,15 @@
 		>
 			{#if takePending && s.drawPile.length === 0}
 				<strong class="text-emerald-300">
-					{takeIsAttack ? 'Take the dropped hazard and fire it' : 'Take and use the dropped card'}
+					{takeIsAttack
+						? 'Take the hazard off the pile and fire it'
+						: 'Take the top of the pile and play it'}
 				</strong> — this is your move; the deck is empty, so it costs nothing more.
 			{:else if takePending}
 				<strong class="text-white">
-					{takeIsAttack ? 'Take the dropped hazard and fire it' : 'Take and use the dropped card'}
+					{takeIsAttack
+						? 'Take the hazard off the pile and fire it'
+						: 'Take the top of the pile and play it'}
 				</strong> — this is your move, and you'll
 				<strong class="text-rose-300">start your next turn without a draw</strong>.
 			{:else}

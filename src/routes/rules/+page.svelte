@@ -36,8 +36,8 @@
 		</h2>
 		<p class="mt-1 text-sm text-asphalt/75">
 			Whoever starts the game picks one of these before the deal, and it holds for the whole match.
-			While a game is running, a <strong>ROBBER</strong> badge at the top of the board is what tells
-			you taking is on.
+			While a game is running, a <strong>SCAVENGER</strong> badge at the top of the board is what
+			tells you taking is on.
 		</p>
 
 		<p class="mt-3 text-sm text-asphalt/75">
@@ -46,17 +46,20 @@
 		</p>
 
 		<p class="mt-3 text-sm text-asphalt/75">
-			<strong>🥷 Robber mode.</strong> If your opponent discards a card you can use, tap the
-			discard pile and confirm to play it <strong>straight off the pile</strong> — the miles go on
-			your road, the remedy onto your table, and a <strong>hazard goes at them</strong>. That play
-			is <strong>your move for the turn</strong>. It cost you nothing from hand, so you pay by
+			<strong>🦝 Scavenger.</strong> You can take the
+			<strong>top card of the discard pile</strong>, as long as you can play it right away. Tap the pile and confirm: the card goes straight into
+			play — the miles onto your road, the remedy onto your table, a
+			<strong>hazard at your opponent</strong>. That is <strong>your move for the turn</strong>,
+			and since it cost you nothing from hand, you pay by
 			<strong>starting your next turn without a draw</strong>.
 		</p>
 		<p class="mt-2 text-xs text-asphalt/70">
-			Only the card they just threw away, only while it's still on top, and only if it's legal for
-			you the moment you take it — a hazard needs them to be hittable with it right now. You can
-			never reclaim your own discard. Once the deck runs dry there's no draw left to forfeit, so
-			it's free — which is exactly when the card you need is the one they just binned.
+			It doesn't matter who threw the card away — your own discard counts as much as your
+			opponent's, and when someone takes the top card, whatever was under it is in play again. The
+			one condition is that you can play it the moment you take it, so a hazard needs your opponent
+			to be hittable with it right now. A card buried by a later discard is out of reach until it
+			surfaces again. Once the deck runs dry there's no draw left to forfeit, so taking is free —
+			which is exactly when the card you need is the one lying on the pile.
 		</p>
 	</section>
 

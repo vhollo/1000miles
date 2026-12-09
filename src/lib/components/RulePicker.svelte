@@ -25,14 +25,14 @@
 		{
 			value: 'none',
 			label: 'Classic rules',
-			blurb: 'A discarded card is out of play.',
+			blurb: 'The original card game.',
 			emoji: '📕'
 		},
 		{
 			value: 'any',
-			label: 'Robber mode',
-			blurb: 'Claim any card your opponent discards.',
-			emoji: '🥷'
+			label: 'Scavenger',
+			blurb: 'You can take the top card of the discard pile.',
+			emoji: '🦝'
 		}
 	];
 
@@ -57,7 +57,7 @@
 					type="button"
 					aria-pressed={on}
 					onclick={() => game.setTakeRule(o.value)}
-					class="rounded-xl border-2 px-3 py-2 text-left transition active:translate-y-0.5
+					class="flex flex-col rounded-xl border-2 px-3 py-2 text-left transition active:translate-y-0.5
 						{on
 						? 'border-amber-300 bg-amber-400/90 text-asphalt shadow-[0_4px_0_#b45309]'
 						: 'border-white/20 bg-white/10 text-white/70 hover:bg-white/20'}"

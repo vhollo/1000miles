@@ -64,7 +64,7 @@ function miles(total: number): Card[] {
 }
 
 /**
- * A hand-built state. `takeRule` defaults to `'any'` — robber mode — because
+ * A hand-built state. `takeRule` defaults to `'any'` — Scavenger — because
  * most of what is asserted here is about taking the discard; the cases for the
  * original rule pass `takeRule: 'none'` themselves. The app's own default is
  * the opposite (`DEFAULT_TAKE_RULE`), and `createGame` is asserted separately.
@@ -370,9 +370,9 @@ describe('match', () => {
 	});
 });
 
-/* ---- robber mode: taking the opponent's discard ------------------------- */
+/* ---- Scavenger mode: taking the top of the discard pile ----------------- */
 
-describe('discard take (robber mode)', () => {
+describe('discard take (Scavenger mode)', () => {
 	/** P1 has just discarded `card`; it is now P0's turn, with a live draw pile. */
 	function afterOpponentDiscard(card: Card, p0: PlayerState, over: Partial<GameState> = {}) {
 		return state(p0, player({ id: 1 }), {
@@ -468,9 +468,12 @@ describe('discard take (robber mode)', () => {
 		expect(took.players[1].hand).toEqual([]);
 	});
 
-	it('closes the window once the card has been claimed', () => {
+	it('has nothing left to offer once the last card is claimed', () => {
+		// Only because the pile is now empty — a claim with a card underneath
+		// uncovers that one instead, which the test above covers.
 		const s = afterOpponentDiscard(RM('gasoline'), player({ id: 0, battle: [HZ('outOfGas')] }));
 		const once = applyMove(s, { type: 'takeDiscard', cardId: 'rm-gasoline-0' });
+		expect(once.discardPile).toEqual([]);
 		expect(takeableDiscard(once)).toBeNull();
 	});
 
@@ -542,18 +545,47 @@ describe('discard take (robber mode)', () => {
 		expect(countered.players[0].skipsDraw).toBe(true);
 	});
 
-	it('does not let a player reclaim their own discard', () => {
+	it('does not care who discarded the top card — your own counts', () => {
+		// The card on top is on offer whoever put it there. Taking it back is no
+		// stall: the take plays it, so it leaves the pile for good.
 		const s = afterOpponentDiscard(RM('gasoline'), player({ id: 0, battle: [HZ('outOfGas')] }), {
 			lastDiscard: { by: 0, cardId: 'rm-gasoline-0' }
 		});
-		expect(takeableDiscard(s)).toBeNull();
+		expect(takeableDiscard(s)?.id).toBe('rm-gasoline-0');
+
+		const next = applyMove(s, { type: 'takeDiscard', cardId: 'rm-gasoline-0' });
+		expect(next.players[0].battle.at(-1)).toEqual(RM('gasoline'));
+		expect(next.discardPile).toEqual([]);
 	});
 
-	it('closes the window once another card lands on the pile', () => {
+	it('offers only the top card — a buried one is out of reach', () => {
+		// The Gasoline P0 needs is under a hazard they cannot fire at a stopped
+		// P1, so there is nothing to take until the pile is disturbed.
 		const s = afterOpponentDiscard(RM('gasoline'), player({ id: 0, battle: [HZ('outOfGas')] }), {
 			discardPile: [RM('gasoline'), HZ('accident')]
 		});
 		expect(takeableDiscard(s)).toBeNull();
+	});
+
+	it('uncovers the next card the moment the one above it is taken', () => {
+		// P1 takes the Spare Tire off the top; the Gasoline that was under it is
+		// now the top card, and P0 — out of gas — can claim it on their turn.
+		const s = state(
+			player({ id: 0, battle: [HZ('outOfGas')] }),
+			player({ id: 1, battle: [HZ('flatTire')] }),
+			{
+				current: 1,
+				drawPile: [D(75, 8)],
+				discardPile: [RM('gasoline'), RM('spareTire')]
+			}
+		);
+		expect(takeableDiscard(s)?.id).toBe('rm-spareTire-0');
+
+		const took = applyMove(s, { type: 'takeDiscard', cardId: 'rm-spareTire-0' });
+		expect(took.players[1].battle.at(-1)).toEqual(RM('spareTire'));
+		expect(took.current).toBe(0);
+		expect(took.discardPile.map((c) => c.id)).toEqual(['rm-gasoline-0']);
+		expect(takeableDiscard(took)?.id).toBe('rm-gasoline-0');
 	});
 
 	it('records lastDiscard, opening the window for the opponent', () => {
@@ -562,9 +594,12 @@ describe('discard take (robber mode)', () => {
 			drawPile: [RM('gasoline'), D(75)]
 		});
 		const next = applyMove(s, { type: 'discard', cardId: 'd25-0' });
-		expect(next.lastDiscard).toEqual({ by: 0, cardId: 'd25-0' });
+		expect(next.discardPile.map((c) => c.id)).toEqual(['d25-0']);
 		expect(next.current).toBe(1);
 		expect(takeableDiscard(next)).toBeNull(); // a 25 is no use to a stopped P1
+		// Still recorded, though nothing here reads it: a peer on the build
+		// before Scavenger mode needs it to offer its own player a take.
+		expect(next.lastDiscard).toEqual({ by: 0, cardId: 'd25-0' });
 	});
 
 	it('a claimed safety is revealed at once, and takes its extra turn without a draw', () => {
@@ -621,7 +656,7 @@ describe('classic rules (takeRule: none)', () => {
 	});
 
 	it('ends the hand for an empty-handed player with the deck spent', () => {
-		// The mirror of the robber-mode case: P0 throws away the one card that
+		// The mirror of the Scavenger case: P0 throws away the one card that
 		// would restart P1, and with no way to claim it the hand is over.
 		const s = state(
 			player({ id: 0, hand: [RM('gasoline')] }),
@@ -641,9 +676,9 @@ describe('classic rules (takeRule: none)', () => {
 		expect(nextHand({ ...fresh, phase: 'gameOver' }).takeRule).toBe('none');
 	});
 
-	it('carries robber mode into the next hand too', () => {
-		const robber = createGame({ mode: '1p', takeRule: 'any' });
-		expect(robber.takeRule).toBe('any');
-		expect(nextHand({ ...robber, phase: 'gameOver' }).takeRule).toBe('any');
+	it('carries Scavenger mode into the next hand too', () => {
+		const scavenger = createGame({ mode: '1p', takeRule: 'any' });
+		expect(scavenger.takeRule).toBe('any');
+		expect(nextHand({ ...scavenger, phase: 'gameOver' }).takeRule).toBe('any');
 	});
 });
