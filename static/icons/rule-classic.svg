@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 390" fill="none">
+	<!--
+		An open rulebook, drawn to match static/icons/rule-predator.png: outline only,
+		33px stroke with round caps and joins, and the same vertical gradient measured
+		off that drawing (#ffa18e at its top edge to #fd3c82 at its bottom).
+		The viewBox keeps the fish's 512:390 ratio, so both marks take the same room
+		on a line of text.
+	-->
+	<defs>
+		<linearGradient id="rule-classic-stroke" gradientUnits="userSpaceOnUse"
+			x1="0" y1="54" x2="0" y2="340">
+			<stop offset="0" stop-color="#ffa18e" />
+			<stop offset="1" stop-color="#fd3c82" />
+		</linearGradient>
+	</defs>
+	<g stroke="url(#rule-classic-stroke)" stroke-width="33" stroke-linecap="round"
+		stroke-linejoin="round">
+		<path d="M32 72C140 54 212 76 256 120L256 340C212 300 140 282 32 300Z" />
+		<path d="M480 72C372 54 300 76 256 120L256 340C300 300 372 282 480 300Z" />
+	</g>
+</svg>

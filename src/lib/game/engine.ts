@@ -218,7 +218,7 @@ function doPlay(s: GameState, cur: PlayerState, move: Extract<Move, { type: 'pla
 }
 
 /**
- * Scavenger mode — take: play the card on top of the discard pile, straight off
+ * Predator mode — take: play the card on top of the discard pile, straight off
  * it. That play *is* your move for the turn, and because it cost you nothing
  * from hand you also forfeit next turn's draw (free once the deck is spent —
  * there is no draw left to give up).
@@ -238,7 +238,7 @@ function doTakeDiscard(s: GameState, cur: PlayerState, cardId: string): void {
 
 /**
  * Play `card` for `cur`. `from` says where it comes from: the hand, or the top
- * of the discard pile in Scavenger mode. Illegal plays are rejected *before*
+ * of the discard pile in Predator mode. Illegal plays are rejected *before*
  * the card is removed, so a rejected move leaves the state untouched.
  */
 function playCard(
@@ -427,7 +427,7 @@ function drawOne(s: GameState, p: PlayerState): Card | null {
 
 /**
  * The draw that opens a turn. A player who took the opponent's discard owes one
- * (Scavenger mode), and pays it here — once.
+ * (Predator mode), and pays it here — once.
  */
 function drawForTurn(s: GameState, p: PlayerState): void {
 	if (p.skipsDraw) {
@@ -485,7 +485,7 @@ function extraTurn(s: GameState): void {
 function takeRuleLine(rule: TakeRule): string {
 	return rule === 'none'
 		? 'Classic rules — a discarded card is out of play.'
-		: 'Scavenger — the top card of the discard pile can be claimed.';
+		: 'Predator — the top card of the discard pile can be claimed.';
 }
 
 function log(s: GameState, entry: LogEntry): void {
@@ -501,7 +501,7 @@ export function activePlayer(s: GameState): PlayerIndex {
 }
 
 /**
- * Scavenger mode — take. The card on top of the discard pile, when the player
+ * Predator mode — take. The card on top of the discard pile, when the player
  * to move may claim it against next turn's draw; otherwise `null`.
  *
  * Under `takeRule: 'none'` — the original card game — nothing is ever takeable
@@ -585,7 +585,7 @@ export function legalMoves(s: GameState): Move[] {
 			moves.push({ type: 'play', cardId: c.id, target: opp.id });
 		}
 	}
-	// Scavenger mode: claim the top of the pile, against next turn's draw.
+	// Predator mode: claim the top of the pile, against next turn's draw.
 	const take = takeableDiscard(s);
 	if (take) moves.push({ type: 'takeDiscard', cardId: take.id });
 

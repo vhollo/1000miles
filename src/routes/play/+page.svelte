@@ -117,9 +117,9 @@
 						· Hand {game.state.hand}{/if}{#if game.state?.takeRule === 'any'}
 						<span
 							class="rounded-full bg-amber-400/90 px-1.5 py-px text-[0.55rem] font-black uppercase tracking-wide text-asphalt"
-							title="Scavenger — the top card of the discard pile can be claimed"
+							title="Predator — the top card of the discard pile can be claimed"
 						>
-							scavenger
+							predator
 						</span>
 					{/if}
 				</p>

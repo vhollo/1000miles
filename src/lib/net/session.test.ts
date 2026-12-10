@@ -70,7 +70,7 @@ describe('hostApplyGuestMove', () => {
 		expect(hostApplyGuestMove(gifted('none'), { type: 'takeDiscard', cardId: 'rm-roll-5' })).toBeNull();
 	});
 
-	it('accepts the same take in Scavenger mode', () => {
+	it('accepts the same take in Predator mode', () => {
 		const next = hostApplyGuestMove(gifted('any'), { type: 'takeDiscard', cardId: 'rm-roll-5' });
 		expect(next).not.toBeNull();
 		expect(next!.players[1].battle.at(-1)).toMatchObject({ remedy: 'roll' });

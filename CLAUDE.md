@@ -10,7 +10,7 @@ Two players race to exactly 1000 miles across a multi-hand match (first to 3000 
 Every match is played under one of **two discard rules**, chosen before the deal by whoever
 starts the game and fixed for the whole match (`GameState.takeRule`): `'none'` is **Classic
 rules**, the original card game, where a discarded card is out of play, and `'any'` is
-**Scavenger**, where the top card of the discard pile can be claimed. See "The discard
+**Predator**, where the top card of the discard pile can be claimed. See "The discard
 rule" below.
 
 Three ways to play:
@@ -155,16 +155,53 @@ their references is safe and much cheaper. Preserve that property — if you eve
   localStorage saves and for peers on older builds. If you add a state field, add a backfill
   there too.
 
+### Playing a card from hand
+
+**One card, two taps.** The first tap picks a card up, the second plays it —
+`onselect` in `Board.svelte` is the whole of it. The card is its own Play button,
+so the move a player makes nearly every turn costs no travel across the screen.
+
+Three things hold that together, and each is easy to undo by accident:
+
+- **Discard keeps a button of its own.** It is the one move that puts a card out of
+  reach for the rest of the hand, so it must not be reachable by repeating the same
+  quick gesture. The action bar's button row is that button, plus a ✕.
+- **The action bar says what the second tap will do** — "Tap Speed Limit again to
+  attack Krisztina." It names the card, which is how a player catches a mis-tap
+  before it becomes a move, and it is the only thing on screen that teaches the
+  gesture now that no Play button does. The idle hint ("tap a card, then tap it
+  again to play") is the other half of that.
+- **The card's accessible name changes with its state** (`handLabel`, passed to
+  `Hand` as `labelFor`). A static name would announce the wrong action, since the
+  same control plays the card the second time around. `Card.svelte` also carries
+  `touch-manipulation`, or iOS may read two taps on one card as a double-tap zoom.
+- **`Hand`'s gaps are sized for the selection ring, not the cards.** A selected card
+  draws `ring-4` and lifts 12px (`-translate-y-3`), and a playable neighbour draws
+  `ring-2` — so `gap-x` has to clear 6px of ring and `gap-y` has to clear the lift
+  as well, once the hand wraps to a second row. Clearing them is not enough to look
+  clear: the two rings are near enough in colour to merge, so the felt between them
+  has to stay wide enough to read as a gap. Shrink either and the cards run together.
+
+A second tap on a card that *cannot* be played puts it back down instead. For a
+playable card there is no tap-the-card way out, so the ✕ is the only cancel — don't
+remove it. Safeties still play on the **first** tap: they can never be discarded
+usefully and are always legal, so there is nothing to choose. Taking the top of the
+discard pile is the other exception, and it asks first — see "The discard rule".
+
+None of this is covered by tests. `vitest.config.ts` runs no component tests on
+purpose, so changes here are verified in the browser.
+
 ### The discard rule
 
-`GameState.takeRule` is `'none'` (Classic rules) or `'any'` (Scavenger), set once before the
+`GameState.takeRule` is `'none'` (Classic rules) or `'any'` (Predator), set once before the
 deal and carried by `nextHand` through every hand of the match. It is a state field rather
 than a setting on the side for one reason: it rides along with the host's normal broadcast,
 so an online guest learns it with no new `NetMessage` variant.
 
-**The values name the mechanic, not the mode.** "Scavenger" is the player-facing name and
-has been renamed once already (it shipped as "robber mode"), so the two are kept apart and
-the next rename touches only the UI strings. `'none'` must keep its spelling for a different
+**The values name the mechanic, not the mode.** "Predator" is the player-facing name, and
+it has been renamed twice — it shipped as "robber mode", then "Scavenger". That is exactly
+why the two are kept apart: both renames touched UI strings only, with no save migration
+and nothing for an online peer to relearn. Keep it that way. `'none'` must keep its spelling for a different
 reason: a peer on an older build reads this field and treats any value it does not recognise
 as taking being *on*, so only `'none'` reads correctly there.
 
@@ -189,7 +226,7 @@ back is not a pass but a slow, expensive way to play it — a whole turn, plus n
 draw. Every take strictly shrinks the pile, which is also why self-play still terminates.
 
 `lastDiscard` is **write-only** in this build. Nothing reads it; it is kept because a peer on
-the build before Scavenger mode does read it, and would offer its player no take at all
+the build before Predator mode does read it, and would offer its player no take at all
 without it. That older peer then plays by the narrower rule it knows, which only ever asks
 for takes this build also allows. Drop the field once those peers are gone.
 
@@ -209,6 +246,28 @@ Three consequences worth knowing before touching this:
   always on before the rule was a choice — that is the closest match to how they were
   played. New games default to `DEFAULT_TAKE_RULE`, which is `'none'`.
 
+**Both marks are drawings, and they have to stay one set.** Predator's is
+`static/icons/rule-predator.png`, line art supplied by hand; Classic's is
+`static/icons/rule-classic.svg`, drawn to match it — outline only, 33px stroke on a 512-wide
+canvas, round caps and joins, and the same vertical gradient (`#ffa18e` at the drawing's top
+edge to `#fd3c82` at its bottom) measured off the PNG. Both viewBoxes are 512:390, so the two
+take the same room on a line of text. Classic was an emoji (📕) first, and the mismatch was
+immediate: a filled, shaded glyph next to flat line art reads as two icon sets, so an emoji
+is not an option for either of them now. `Option.icon` is required and the snippet that
+renders it has no second branch — keep it that way.
+
+These are UI icons, not part of the PWA icon set, hence the `rule-` prefix;
+`scripts/gen-icons.mjs` writes a fixed list of filenames and never touches them. Being under
+`static/` is what gets them into the service worker's precache, so they are there offline
+like the rest of the shell.
+
+Their backgrounds stay transparent: a light chip behind a mark would carry the pink against
+any background, but it reads as a box dropped into the middle of a line of text. The one
+background the pink genuinely loses contrast against is the amber of a selected card, so that
+state alone deepens the drawing — `[&_img]:brightness-75 [&_img]:saturate-150` on the button,
+which now reaches whichever of the two is selected. Fix a future contrast problem the same
+way, by changing the drawing, not by putting a background back.
+
 Where it is chosen: `RulePicker.svelte`, on the menu (solo and pass-and-play) and in the
 host's lobby. The host has already dealt by the time the lobby renders (see `#settleNames`),
 so `game.setTakeRule` writes into the dealt hand and re-broadcasts rather than re-dealing;
@@ -222,13 +281,16 @@ the read-only line the guest and a running game get (`fixed`), and the matching 
 `/rules`. Nobody should have to work out whether the mode they were shown is the mode they
 are playing, so a reworded card means rewording the `/rules` paragraph in the same change.
 The cards are deliberately lopsided: Classic only names itself, since what it withholds is
-exactly the other card's sentence, and Scavenger speaks to the player ("You can take…")
-because it is the variation, not the default.
+exactly the other card's sentence, while Predator states the opening it adds ("The top
+discard is yours to take.") because it is the variation, not the default. The name carries
+the action, so the sentence does not have to. It is a statement rather than an instruction
+because the same words are the `fixed` line of a running match, where "Take the top
+discard" would read as an order instead of as the rule in force.
 
 ## The AI and the discard pile
 
 `chooseMove` is a ranked list of heuristics, no search. Two rules are easy to break by
-accident, both about Scavenger mode.
+accident, both about Predator mode.
 
 **Every discard is also a gift** — but only under `'any'`, where the discard goes face up on
 top of the pile and the opponent may claim it on their next turn. `discardScore` says what a card is worth
@@ -639,7 +701,7 @@ component tests and no jsdom.
   (`D`/`RM`/`HZ`/`SF` builders at the top of the file). Reuse those helpers.
 - `src/lib/game/ai.test.ts` — self-play across 40 seeds under *both* discard rules (hands
   terminate, trips complete), plus hand-built states asserting the AI won't gift a useful
-  card away in Scavenger mode, that it stops paying for denial under classic rules, and that it
+  card away in Predator mode, that it stops paying for denial under classic rules, and that it
   claims a thrown-away hazard only when it holds no attack of its own.
 - `src/lib/game/text.test.ts` — the "You drive" / "AI drives" conjugation.
 - `src/lib/net/*.test.ts` — codec round-trips, QR encoding, redaction (including that

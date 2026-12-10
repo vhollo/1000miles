@@ -190,7 +190,7 @@ export class GameStore {
 	}
 
 	/**
-	 * Scavenger mode: the card on top of the discard pile, when the player to move
+	 * Predator mode: the card on top of the discard pile, when the player to move
 	 * may claim it. `null` whenever the rule doesn't apply right now.
 	 */
 	get takeable(): Card | null {

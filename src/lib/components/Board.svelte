@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
-	import { cardMeta, HAZARD_META, SAFETY_FOR, SAFETY_META } from '$lib/game/cards';
+	import {
+		cardMeta,
+		HAZARD_META,
+		SAFETY_FOR,
+		SAFETY_META,
+		type Card as CardT
+	} from '$lib/game/cards';
 	import { other, type Move, type PlayerIndex } from '$lib/game/state';
 	import { acts } from '$lib/game/text';
 	import { game } from '$lib/stores/game.svelte';
@@ -66,6 +72,18 @@
 		return null;
 	});
 
+	/**
+	 * One card, two taps: the first picks it up, the second plays it.
+	 *
+	 * The card is its own Play button, so the move a player makes almost every
+	 * turn costs no travel across the screen. Discarding deliberately keeps a
+	 * button of its own: throwing a card away for the rest of the hand should
+	 * not be reachable by repeating the same quick gesture.
+	 *
+	 * The second tap on a card that cannot be played puts it back down instead,
+	 * which is also the only way to cancel without the ✕ — for a playable card
+	 * that tap is the play, so the ✕ is the way out there.
+	 */
 	function onselect(id: string) {
 		takePending = false;
 		const card = me.hand.find((c) => c.id === id);
@@ -75,7 +93,24 @@
 			const move = game.legal.find((m) => m.type === 'play' && m.cardId === id);
 			if (move) { game.play(move); return; }
 		}
-		selectedId = selectedId === id ? null : id;
+		if (selectedId === id) {
+			if (game.playableIds.has(id)) playSelected();
+			else selectedId = null;
+			return;
+		}
+		selectedId = id;
+	}
+
+	/**
+	 * What activating a card will do, for anyone who hears the name rather than
+	 * seeing the card lift. A single static label would announce the wrong
+	 * action, since the same control plays the card the second time around.
+	 */
+	function handLabel(card: CardT): string {
+		const name = cardMeta(card).label;
+		if (!interactive || card.id !== selectedId) return name;
+		if (!game.playableIds.has(card.id)) return `${name} — cannot be played; activate to put it back`;
+		return card.kind === 'hazard' ? `Attack ${opp.name} with ${name}` : `Play ${name}`;
 	}
 
 	function playSelected() {
@@ -99,7 +134,7 @@
 	// in which case "play or discard" is a lie and discarding is the only move.
 	const nothingPlayable = $derived(interactive && game.playableIds.size === 0);
 
-	// Scavenger mode — play the top of the discard pile instead of one of our own.
+	// Predator mode — play the top of the discard pile instead of one of our own.
 	const takeable = $derived(interactive ? game.takeable : null);
 	/**
 	 * A hazard taken off the pile is fired at the opponent, not added to our own
@@ -248,8 +283,9 @@
 	<!-- Action bar — fixed height so the hand never shifts when the why-message appears -->
 	<div class="flex h-16 flex-col items-center justify-center gap-1">
 		<p
-			class="text-center text-xs font-semibold {takePending ? 'text-white/70' : 'text-amber-300'}
-				{interactive && (takePending || (selectedCard && whyNotPlayable)) ? '' : 'invisible'}"
+			class="text-center text-xs font-semibold
+				{takePending ? 'text-white/70' : canPlaySelected ? 'text-emerald-300' : 'text-amber-300'}
+				{interactive && (takePending || selectedCard) ? '' : 'invisible'}"
 		>
 			{#if takePending && s.drawPile.length === 0}
 				<strong class="text-emerald-300">
@@ -264,6 +300,9 @@
 						: 'Take the top of the pile and play it'}
 				</strong> — this is your move, and you'll
 				<strong class="text-rose-300">start your next turn without a draw</strong>.
+			{:else if selectedCard && canPlaySelected}
+				<strong class="text-white">Tap {cardMeta(selectedCard).label} again</strong>
+				to {selectedCard.kind === 'hazard' ? `attack ${opp.name}` : 'play it'}.
 			{:else}
 				{whyNotPlayable ?? ' '}
 			{/if}
@@ -286,14 +325,6 @@
 			</div>
 		{:else if interactive && selectedCard}
 			<div class="flex items-center justify-center gap-2">
-				<button
-					onclick={playSelected}
-					disabled={!canPlaySelected}
-					class="rounded-xl border-2 border-mb-green bg-mb-green px-4 py-2 font-display text-sm font-black text-white shadow-[0_3px_0_#145a14]
-						transition active:translate-y-0.5 active:shadow-none disabled:cursor-not-allowed disabled:border-gray-400 disabled:bg-gray-400 disabled:shadow-none"
-				>
-					{selectedCard.kind === 'hazard' ? `Attack ${opp.name}` : 'Play'}
-				</button>
 				<button
 					onclick={discardSelected}
 					class="rounded-xl border-2 border-white/30 bg-white/15 px-4 py-2 font-display text-sm font-bold text-white backdrop-blur-sm
@@ -318,7 +349,7 @@
 			</p>
 		{:else if interactive}
 			<p class="text-center text-[0.7rem] font-semibold uppercase tracking-widest text-white/30">
-				tap a card to play or discard
+				tap a card, then tap it again to play
 			</p>
 		{/if}
 	</div>
@@ -330,6 +361,7 @@
 			playableIds={game.playableIds}
 			{selectedId}
 			locked={!interactive}
+			labelFor={handLabel}
 			{onselect}
 		/>
 	</div>

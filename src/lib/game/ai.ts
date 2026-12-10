@@ -26,7 +26,7 @@ export function chooseMove(s: GameState): Move {
 	const moves = legalMoves(s);
 	const card = (id: string): Card => me.hand.find((c) => c.id === id)!;
 
-	// Scavenger mode: play the top of the discard pile instead of a card of our own.
+	// Predator mode: play the top of the discard pile instead of a card of our own.
 	// (In classic rules there is never such a move and all of this is skipped.)
 	const claim = moves.find((m) => m.type === 'takeDiscard');
 	const take = claim ? takeableDiscard(s)! : null;
@@ -162,7 +162,7 @@ function bestAttack(attacks: PlayMove[], card: (id: string) => Card): PlayMove {
  * (higher = let it go first). Mileage is graded by the points it carries, so
  * a 25 is small change we can trade away while a 200 is the card of the hand;
  * that spread is what lets `giftRisk` below trade denial against points in
- * Scavenger mode. Under classic rules this score decides a discard on its own.
+ * Predator mode. Under classic rules this score decides a discard on its own.
  */
 function discardScore(c: Card, hand: Card[]): number {
 	switch (c.kind) {
@@ -183,7 +183,7 @@ function discardScore(c: Card, hand: Card[]): number {
 }
 
 /**
- * In Scavenger mode a discard goes face up on top of the pile, where the
+ * In Predator mode a discard goes face up on top of the pile, where the
  * opponent may claim it on their next turn, so every discard is also a *gift*.
  * This scores how much the card would be worth to them right now — 0 when they
  * cannot take it at all — and is subtracted from `discardScore`, so a card that

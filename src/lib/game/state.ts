@@ -20,7 +20,7 @@ export interface PlayerState {
 	/** How many 200-mile cards played (max 2 per player). */
 	twoHundredsPlayed: number;
 	/**
-	 * Scavenger mode: this player took the top of the discard pile and owes a draw for it,
+	 * Predator mode: this player took the top of the discard pile and owes a draw for it,
 	 * so their next turn starts without one. Cleared as soon as it is paid.
 	 */
 	skipsDraw: boolean;
@@ -33,12 +33,12 @@ export type Phase = 'play' | 'coupFourre' | 'gameOver';
  *
  * - `'none'` — **Classic rules**, the original card game: a discarded card is
  *   out of play.
- * - `'any'` — **Scavenger** mode: the top card of the pile may be claimed,
+ * - `'any'` — **Predator** mode: the top card of the pile may be claimed,
  *   hazards included and whoever discarded it, so long as the claimer can
  *   legally play it the moment they take it (taking *is* playing it, straight
  *   off the pile — see `takeableDiscard`).
  *
- * The values name the mechanic, not the mode: "Scavenger" is what the player
+ * The values name the mechanic, not the mode: "Predator" is what the player
  * is shown, and it has been renamed once already, so keeping the two apart
  * means the next rename touches only the UI strings. `'none'` in particular
  * must keep its spelling — a peer on an older build reads this field, and any
@@ -86,7 +86,7 @@ export interface GameState {
 	 * is decided by the top of `discardPile` alone (see `takeableDiscard`), with
 	 * no test of who put it there.
 	 *
-	 * It is still written, for one reason — a peer on the build before Scavenger
+	 * It is still written, for one reason — a peer on the build before Predator
 	 * mode *does* read it, and would offer its player no take at all without it.
 	 * That older peer then plays by the narrower rule it knows, which only ever
 	 * asks for takes this build also allows. Drop the field once those peers are
@@ -113,7 +113,7 @@ export interface GameState {
 export type Move =
 	| { type: 'play'; cardId: string; target?: PlayerIndex }
 	| { type: 'discard'; cardId: string }
-	/** Scavenger mode: take the top of the discard pile, at the cost of next turn's draw. */
+	/** Predator mode: take the top of the discard pile, at the cost of next turn's draw. */
 	| { type: 'takeDiscard'; cardId: string }
 	| { type: 'coupFourre'; cardId: string }
 	| { type: 'declineCoupFourre' };

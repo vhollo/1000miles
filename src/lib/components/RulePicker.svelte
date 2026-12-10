@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import { game } from '$lib/stores/game.svelte';
 	import type { TakeRule } from '$lib/game/state';
 
@@ -21,27 +22,43 @@
 	// it as it changes, which a destructuring default would not do.
 	const current = $derived(rule ?? game.takeRule);
 
-	const OPTIONS: { value: TakeRule; label: string; blurb: string; emoji: string }[] = [
+	type Option = {
+		value: TakeRule;
+		label: string;
+		blurb: string;
+		/**
+		 * The option's mark, served from `static/` so it is precached with the rest
+		 * of the shell. Both are line drawings in one style; an emoji character
+		 * alongside one of them reads as a different icon set.
+		 */
+		icon: string;
+	};
+
+	const OPTIONS: Option[] = [
 		{
 			value: 'none',
 			label: 'Classic rules',
 			blurb: 'The original card game.',
-			emoji: '📕'
+			icon: '/icons/rule-classic.svg'
 		},
 		{
 			value: 'any',
-			label: 'Scavenger',
-			blurb: 'You can take the top card of the discard pile.',
-			emoji: '🦝'
+			label: 'Predator',
+			blurb: 'The top discard is yours to take.',
+			icon: '/icons/rule-predator.png'
 		}
 	];
 
 	const active = $derived(OPTIONS.find((o) => o.value === current) ?? OPTIONS[0]);
 </script>
 
+{#snippet mark(o: Option)}
+	<img src="{base}{o.icon}" alt="" class="inline-block h-[1.15em] w-auto align-[-0.2em]" />
+{/snippet}
+
 {#if fixed}
 	<p class="text-center text-xs font-bold text-white/60">
-		<span aria-hidden="true">{active.emoji}</span>
+		{@render mark(active)}
 		<span class="text-white/80">{active.label}</span>
 		— {active.blurb}
 	</p>
@@ -59,11 +76,11 @@
 					onclick={() => game.setTakeRule(o.value)}
 					class="flex flex-col rounded-xl border-2 px-3 py-2 text-left transition active:translate-y-0.5
 						{on
-						? 'border-amber-300 bg-amber-400/90 text-asphalt shadow-[0_4px_0_#b45309]'
+						? 'border-amber-300 bg-amber-400/90 text-asphalt shadow-[0_4px_0_#b45309] [&_img]:brightness-75 [&_img]:saturate-150'
 						: 'border-white/20 bg-white/10 text-white/70 hover:bg-white/20'}"
 				>
 					<span class="block font-display text-sm font-black">
-						<span aria-hidden="true">{o.emoji}</span> {o.label}
+						{@render mark(o)} {o.label}
 					</span>
 					{#if !compact}
 						<span class="mt-0.5 block text-[0.65rem] font-bold leading-tight {on ? 'text-asphalt/70' : 'text-white/45'}">

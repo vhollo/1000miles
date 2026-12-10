@@ -36,18 +36,30 @@
 		</h2>
 		<p class="mt-1 text-sm text-asphalt/75">
 			Whoever starts the game picks one of these before the deal, and it holds for the whole match.
-			While a game is running, a <strong>SCAVENGER</strong> badge at the top of the board is what
+			While a game is running, a <strong>PREDATOR</strong> badge at the top of the board is what
 			tells you taking is on.
 		</p>
 
 		<p class="mt-3 text-sm text-asphalt/75">
-			<strong>📕 Classic rules.</strong> The original card game: a card that has been discarded is
+			<strong>
+				<img
+					src="{base}/icons/rule-classic.svg"
+					alt=""
+					class="inline-block h-[1.15em] w-auto align-[-0.2em]"
+				/> Classic rules.
+			</strong> The original card game: a card that has been discarded is
 			out of play. The pile only ever grows.
 		</p>
 
 		<p class="mt-3 text-sm text-asphalt/75">
-			<strong>🦝 Scavenger.</strong> You can take the
-			<strong>top card of the discard pile</strong>, as long as you can play it right away. Tap the pile and confirm: the card goes straight into
+			<strong>
+				<img
+					src="{base}/icons/rule-predator.png"
+					alt=""
+					class="inline-block h-[1.15em] w-auto align-[-0.2em]"
+				/> Predator.
+			</strong> The <strong>top discard</strong> is yours to take, as long as you can play it
+			right away. Tap the pile and confirm: the card goes straight into
 			play — the miles onto your road, the remedy onto your table, a
 			<strong>hazard at your opponent</strong>. That is <strong>your move for the turn</strong>,
 			and since it cost you nothing from hand, you pay by

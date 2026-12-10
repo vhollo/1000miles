@@ -64,7 +64,7 @@ function miles(total: number): Card[] {
 }
 
 /**
- * A hand-built state. `takeRule` defaults to `'any'` — Scavenger — because
+ * A hand-built state. `takeRule` defaults to `'any'` — Predator — because
  * most of what is asserted here is about taking the discard; the cases for the
  * original rule pass `takeRule: 'none'` themselves. The app's own default is
  * the opposite (`DEFAULT_TAKE_RULE`), and `createGame` is asserted separately.
@@ -370,9 +370,9 @@ describe('match', () => {
 	});
 });
 
-/* ---- Scavenger mode: taking the top of the discard pile ----------------- */
+/* ---- Predator mode: taking the top of the discard pile ----------------- */
 
-describe('discard take (Scavenger mode)', () => {
+describe('discard take (Predator mode)', () => {
 	/** P1 has just discarded `card`; it is now P0's turn, with a live draw pile. */
 	function afterOpponentDiscard(card: Card, p0: PlayerState, over: Partial<GameState> = {}) {
 		return state(p0, player({ id: 1 }), {
@@ -598,7 +598,7 @@ describe('discard take (Scavenger mode)', () => {
 		expect(next.current).toBe(1);
 		expect(takeableDiscard(next)).toBeNull(); // a 25 is no use to a stopped P1
 		// Still recorded, though nothing here reads it: a peer on the build
-		// before Scavenger mode needs it to offer its own player a take.
+		// before Predator mode needs it to offer its own player a take.
 		expect(next.lastDiscard).toEqual({ by: 0, cardId: 'd25-0' });
 	});
 
@@ -656,7 +656,7 @@ describe('classic rules (takeRule: none)', () => {
 	});
 
 	it('ends the hand for an empty-handed player with the deck spent', () => {
-		// The mirror of the Scavenger case: P0 throws away the one card that
+		// The mirror of the Predator case: P0 throws away the one card that
 		// would restart P1, and with no way to claim it the hand is over.
 		const s = state(
 			player({ id: 0, hand: [RM('gasoline')] }),
@@ -676,9 +676,9 @@ describe('classic rules (takeRule: none)', () => {
 		expect(nextHand({ ...fresh, phase: 'gameOver' }).takeRule).toBe('none');
 	});
 
-	it('carries Scavenger mode into the next hand too', () => {
-		const scavenger = createGame({ mode: '1p', takeRule: 'any' });
-		expect(scavenger.takeRule).toBe('any');
-		expect(nextHand({ ...scavenger, phase: 'gameOver' }).takeRule).toBe('any');
+	it('carries Predator mode into the next hand too', () => {
+		const predator = createGame({ mode: '1p', takeRule: 'any' });
+		expect(predator.takeRule).toBe('any');
+		expect(nextHand({ ...predator, phase: 'gameOver' }).takeRule).toBe('any');
 	});
 });

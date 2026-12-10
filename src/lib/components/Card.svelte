@@ -41,7 +41,7 @@
 	{onclick}
 	disabled={!onclick}
 	aria-label={label ?? meta.label}
-	class="card-shell relative shrink-0 select-none overflow-hidden rounded-lg border-2 border-gray-300
+	class="card-shell relative shrink-0 touch-manipulation select-none overflow-hidden rounded-lg border-2 border-gray-300
 		shadow-[0_4px_0_rgba(0,0,0,0.25)] transition-all duration-150
 		{sz.w} {sz.h}
 		{onclick ? 'cursor-pointer' : 'cursor-default'}
