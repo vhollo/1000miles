@@ -67,21 +67,32 @@
 		};
 	});
 
-	// Online: you always sit in your own seat. Offline solo: seat 0; offline 2P:
-	// whoever is active (with a hand-off gate between turns).
-	const viewer = $derived<PlayerIndex>(
-		game.isOnline ? game.seat : game.mode === '1p' ? 0 : game.active
-	);
-
 	// Pass-and-play hand-off (offline 2P only).
 	let covered = $state(false);
+	/** Whoever was last to move: they hold the device. */
 	let prevActive: PlayerIndex | null = null;
+
+	// Online: you always sit in your own seat. Offline solo: seat 0; offline 2P:
+	// whoever is active (with a hand-off gate between turns). Once the hand is
+	// over nobody is: the board stays in view until the scoreboard opens, and a
+	// hand that ends on an empty deck has already passed the turn on, so it must
+	// not turn round to face the other player.
+	const viewer = $derived<PlayerIndex>(
+		game.isOnline
+			? game.seat
+			: game.mode === '1p'
+				? 0
+				: game.isOver
+					? (prevActive ?? game.active)
+					: game.active
+	);
+
 	$effect(() => {
 		const a = game.active;
 		if (!game.isOnline && game.mode === '2p' && !game.isOver) {
 			if (prevActive !== null && a !== prevActive) covered = true;
 		}
-		prevActive = a;
+		if (!game.isOver || prevActive === null) prevActive = a;
 	});
 
 	function quit() {

@@ -221,6 +221,23 @@ The board's own overlays are *not* modals and deliberately leave Quit alone: the
 pass-and-play "Pass the device to…" cover and the "Connection lost" panel are
 `absolute inset-0 z-40` inside the board area, below the header, so Quit stays live there.
 
+### The pause before the scoreboard
+
+The end-of-hand scoreboard covers the whole board, so `Board.svelte` does not open it the
+moment `game.isOver` turns true. It waits `CAR_MS` (700 ms, exported by `Odometer.svelte`
+and used there for the car, the bar and the counter) and then `SCORE_PAUSE_MS` (5 s), so the
+last card and the car's arrival can be seen. Every ending gets the same wait, an empty deck
+included. A hand that was already over when the board mounted (a reloaded page) shows its
+scoreboard at once. Three things depend on that gap:
+
+- **The timer's effect reads a `$derived` flag, not `game.isOver` itself.** The getter reads
+  `this.state`, which every broadcast replaces, so a resync after a reconnection would start
+  the wait over.
+- **In pass and play the board keeps facing the last player to move.** A hand that ends on an
+  empty deck has already passed `current` on, and following it would swap the two tableaus in
+  plain view. `viewer` in `/play` uses `prevActive` while the hand is over.
+- **Quit stays live during the wait**, because no modal is open yet.
+
 ### The discard rule
 
 `GameState.takeRule` is `'none'` (Classic rules) or `'any'` (Predator), set once before the

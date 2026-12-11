@@ -15,6 +15,7 @@
 	import Card from './Card.svelte';
 	import Hand from './Hand.svelte';
 	import Modal from './Modal.svelte';
+	import { CAR_MS } from './Odometer.svelte';
 	import Scoreboard from './Scoreboard.svelte';
 	import Tableau from './Tableau.svelte';
 
@@ -177,6 +178,28 @@
 			text: acts(s.players[active].name, 'are driving', 'is driving'),
 			tone: 'text-white/50'
 		};
+	});
+
+	/** How long the finished table stays in view once the car has arrived. */
+	const SCORE_PAUSE_MS = 5000;
+
+	/**
+	 * The scoreboard covers the whole board, so it waits: first for the car to
+	 * roll to its final mileage, then for a pause to look at the table. A hand
+	 * that was already over when the board appeared (a reloaded page) has no
+	 * last card to watch, so its scoreboard is there at once.
+	 */
+	let scoreDue = $state(game.isOver);
+	// Derived, so that a repeated broadcast of the same finished hand (online,
+	// after a reconnection) does not start the wait over.
+	const over = $derived(game.isOver);
+	$effect(() => {
+		if (!over) {
+			scoreDue = false;
+			return;
+		}
+		const timer = setTimeout(() => (scoreDue = true), CAR_MS + SCORE_PAUSE_MS);
+		return () => clearTimeout(timer);
 	});
 
 	const discardTop = $derived(s.discardPile.at(-1) ?? null);
@@ -397,7 +420,7 @@
 </Modal>
 
 <!-- End of hand -->
-<Modal open={game.isOver} labelledby="score-title">
+<Modal open={over && scoreDue} labelledby="score-title">
 	<Scoreboard
 		state={s}
 		onNextHand={() => {
