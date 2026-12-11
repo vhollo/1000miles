@@ -13,6 +13,7 @@
 	import { game } from '$lib/stores/game.svelte';
 	import { GOAL, isRolling, isSpeedLimited, isProtectedFrom, totalMiles } from '$lib/game/rules';
 	import Card from './Card.svelte';
+	import Fireworks from './Fireworks.svelte';
 	import Hand from './Hand.svelte';
 	import Modal from './Modal.svelte';
 	import { CAR_MS } from './Odometer.svelte';
@@ -180,7 +181,10 @@
 		};
 	});
 
-	/** How long the finished table stays in view once the car has arrived. */
+	/**
+	 * How long the finished table stays in view once the car has arrived. When
+	 * a car reached 1000 miles, this is also how long the fireworks last.
+	 */
 	const SCORE_PAUSE_MS = 5000;
 
 	/**
@@ -190,17 +194,26 @@
 	 * last card to watch, so its scoreboard is there at once.
 	 */
 	let scoreDue = $state(game.isOver);
+	/** The car has finished rolling to its final mileage. */
+	let carHome = $state(game.isOver);
 	// Derived, so that a repeated broadcast of the same finished hand (online,
 	// after a reconnection) does not start the wait over.
 	const over = $derived(game.isOver);
 	$effect(() => {
 		if (!over) {
 			scoreDue = false;
+			carHome = false;
 			return;
 		}
-		const timer = setTimeout(() => (scoreDue = true), CAR_MS + SCORE_PAUSE_MS);
-		return () => clearTimeout(timer);
+		const car = setTimeout(() => (carHome = true), CAR_MS);
+		const score = setTimeout(() => (scoreDue = true), CAR_MS + SCORE_PAUSE_MS);
+		return () => {
+			clearTimeout(car);
+			clearTimeout(score);
+		};
 	});
+	/** Fireworks fill the pause, but only when someone actually reached 1000. */
+	const fireworks = $derived(over && s.winner !== null && carHome && !scoreDue);
 
 	const discardTop = $derived(s.discardPile.at(-1) ?? null);
 
@@ -418,6 +431,10 @@
 		</div>
 	{/if}
 </Modal>
+
+{#if fireworks}
+	<Fireworks duration={SCORE_PAUSE_MS} />
+{/if}
 
 <!-- End of hand -->
 <Modal open={over && scoreDue} labelledby="score-title">

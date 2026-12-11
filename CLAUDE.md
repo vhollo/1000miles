@@ -105,7 +105,7 @@ src/lib/stores/
   modal.svelte.ts      `modals.any` — is a dialog covering the screen right now
 src/lib/components/    Card, Hand, Tableau, Board, Odometer, Modal, Scoreboard, InstallButton,
                        SignalExchange, QrCode, QrScanner, LinkDot, Lobby, PartnerList, PushToggle,
-                       NicknamePrompt, UpdateNotice, RulePicker, BackButton
+                       NicknamePrompt, UpdateNotice, RulePicker, BackButton, Fireworks
 src/routes/            / (menu) · /play (board) · /rules · /online (pairing + lobby)
   api/signal/          POST/GET/PUT room broker
   api/ice/             ICE/TURN server config (Metered.ca creds or public fallback)
@@ -237,6 +237,14 @@ scoreboard at once. Three things depend on that gap:
   empty deck has already passed `current` on, and following it would swap the two tableaus in
   plain view. `viewer` in `/play` uses `prevActive` while the hand is over.
 - **Quit stays live during the wait**, because no modal is open yet.
+
+When the hand ended because a car reached 1000 (`state.winner` is set), `Fireworks.svelte`
+fills the pause: a canvas, `fixed inset-0 z-40` and `pointer-events-none`, so it draws over
+the board and the header without taking a tap, and under the scoreboard's z-50. It is mounted
+from the car's arrival until the scoreboard opens, and stops launching rockets 1.2 s before
+its `duration` so the sky is empty by then. It draws nothing under `prefers-reduced-motion`
+(the global CSS rule in `app.css` cannot reach a canvas), and it has no dependencies — keep it
+that way rather than pulling in a confetti package.
 
 ### The discard rule
 
