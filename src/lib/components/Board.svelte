@@ -78,13 +78,14 @@
 	 * One card, two taps: the first picks it up, the second plays it.
 	 *
 	 * The card is its own Play button, so the move a player makes almost every
-	 * turn costs no travel across the screen. Discarding deliberately keeps a
-	 * button of its own: throwing a card away for the rest of the hand should
-	 * not be reachable by repeating the same quick gesture.
+	 * turn costs no travel across the screen.
 	 *
-	 * The second tap on a card that cannot be played puts it back down instead,
-	 * which is also the only way to cancel without the ✕ — for a playable card
-	 * that tap is the play, so the ✕ is the way out there.
+	 * The second tap does the one thing the card can do. On a playable card
+	 * that is the play; on a card that cannot be played it is the discard,
+	 * which is the only move left for it. The two never overlap, so the same
+	 * gesture is never ambiguous — but a discard still puts a card out of the
+	 * hand, so the action bar names it before the tap lands and the ✕ is the
+	 * way out in both cases.
 	 */
 	function onselect(id: string) {
 		takePending = false;
@@ -97,7 +98,7 @@
 		}
 		if (selectedId === id) {
 			if (game.playableIds.has(id)) playSelected();
-			else selectedId = null;
+			else discardSelected();
 			return;
 		}
 		selectedId = id;
@@ -111,7 +112,7 @@
 	function handLabel(card: CardT): string {
 		const name = cardMeta(card).label;
 		if (!interactive || card.id !== selectedId) return name;
-		if (!game.playableIds.has(card.id)) return `${name} — cannot be played; activate to put it back`;
+		if (!game.playableIds.has(card.id)) return `Discard ${name} — it cannot be played`;
 		return card.kind === 'hazard' ? `Attack ${opp.name} with ${name}` : `Play ${name}`;
 	}
 
@@ -274,13 +275,13 @@
 						size="sm"
 						playable={!!takeable}
 						selected={takePending}
-						label={takeable
+						label={takeable && takePending
 							? takeIsAttack
 								? `Attack ${opp.name} with ${cardMeta(discardTop).label} from the discard pile`
 								: `Play ${cardMeta(discardTop).label} from the discard pile`
 							: cardMeta(discardTop).label}
 						onclick={takeable
-							? () => ((takePending = !takePending), (selectedId = null))
+							? () => (takePending ? confirmTake() : ((takePending = true), (selectedId = null)))
 							: undefined}
 					/>
 					{#if takeable && !takePending}
@@ -339,19 +340,16 @@
 			{:else if selectedCard && canPlaySelected}
 				<strong class="text-white">Tap {cardMeta(selectedCard).label} again</strong>
 				to {selectedCard.kind === 'hazard' ? `attack ${opp.name}` : 'play it'}.
+			{:else if selectedCard}
+				{whyNotPlayable ? `${whyNotPlayable}. ` : ''}<strong class="text-white"
+					>Tap {cardMeta(selectedCard).label} again</strong
+				> to discard it.
 			{:else}
-				{whyNotPlayable ?? ' '}
+				{' '}
 			{/if}
 		</p>
 		{#if interactive && takePending && takeable}
 			<div class="flex items-center justify-center gap-2">
-				<button
-					onclick={confirmTake}
-					class="rounded-xl border-2 border-mb-blue bg-mb-blue px-4 py-2 font-display text-sm font-black text-white shadow-[0_3px_0_#102f6e]
-						transition active:translate-y-0.5 active:shadow-none"
-				>
-					{takeIsAttack ? `Attack ${opp.name}` : `Play the ${cardMeta(takeable).label}`}
-				</button>
 				<button
 					onclick={() => (takePending = false)}
 					class="rounded-xl px-3 py-2 text-sm font-bold text-white/40 hover:text-white/70"
@@ -377,21 +375,22 @@
 			</div>
 		{:else if interactive && takeable}
 			<p class="text-center text-[0.7rem] font-semibold uppercase tracking-widest text-amber-300">
-				tap the discard pile to {takeIsAttack ? 'attack with' : 'play'} that {cardMeta(takeable).label}
+				tap the discard pile twice to {takeIsAttack ? 'attack with' : 'play'}
+				that {cardMeta(takeable).label}
 			</p>
 		{:else if nothingPlayable}
 			<p class="text-center text-[0.7rem] font-semibold uppercase tracking-widest text-white/40">
-				no card you can play — tap one to discard
+				no card you can play — tap one twice to discard it
 			</p>
 		{:else if interactive}
 			<p class="text-center text-[0.7rem] font-semibold uppercase tracking-widest text-white/30">
-				tap a card, then tap it again to play
+				tap a card, then tap it again to play or discard it
 			</p>
 		{/if}
 	</div>
 
 	<!-- Hand (raised above siblings so nothing can ever overlay/block the cards) -->
-	<div class="safe-bottom relative z-10">
+	<div class="safe-bottom relative z-10 pt-5">
 		<Hand
 			cards={me.hand}
 			playableIds={game.playableIds}

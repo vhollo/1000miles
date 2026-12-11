@@ -162,16 +162,26 @@ their references is safe and much cheaper. Preserve that property — if you eve
 `onselect` in `Board.svelte` is the whole of it. The card is its own Play button,
 so the move a player makes nearly every turn costs no travel across the screen.
 
-Three things hold that together, and each is easy to undo by accident:
+**The second tap does the one thing the card can do.** On a playable card that is the
+play; on a card that cannot be played it is the discard, which is the only move left
+for it. The two never overlap, so the gesture is never ambiguous — and a card the
+player cannot use costs one tap to be rid of rather than a trip to a button. The
+labelled Discard button stays in the action bar, because a *playable* card still needs
+a way to be thrown away.
 
-- **Discard keeps a button of its own.** It is the one move that puts a card out of
-  reach for the rest of the hand, so it must not be reachable by repeating the same
-  quick gesture. The action bar's button row is that button, plus a ✕.
+**The same two taps claim the top of the discard pile** (Predator mode). The first tap
+picks it up and the action bar states the price — this turn plus next turn's draw —
+and the second plays it. There is no confirm button; the second tap is the
+confirmation, exactly as in the hand.
+
+Four things hold that together, and each is easy to undo by accident:
+
 - **The action bar says what the second tap will do** — "Tap Speed Limit again to
-  attack Krisztina." It names the card, which is how a player catches a mis-tap
-  before it becomes a move, and it is the only thing on screen that teaches the
-  gesture now that no Play button does. The idle hint ("tap a card, then tap it
-  again to play") is the other half of that.
+  attack Krisztina", or, for a card that cannot be played, the reason followed by
+  "Tap Stop again to discard it." It names the card, which is how a player catches a
+  mis-tap before it becomes a move, and since the discard is now reachable by the
+  gesture, it is also the only warning before a card leaves the hand. The idle hint
+  ("tap a card, then tap it again to play or discard it") is the other half of that.
 - **The card's accessible name changes with its state** (`handLabel`, passed to
   `Hand` as `labelFor`). A static name would announce the wrong action, since the
   same control plays the card the second time around. `Card.svelte` also carries
@@ -182,12 +192,16 @@ Three things hold that together, and each is easy to undo by accident:
   as well, once the hand wraps to a second row. Clearing them is not enough to look
   clear: the two rings are near enough in colour to merge, so the felt between them
   has to stay wide enough to read as a gap. Shrink either and the cards run together.
+  The lift and the ring also have to clear what is *above* the hand: the hand wrapper
+  is `z-10` so nothing can ever overlay a card, which means a lifted card is drawn on
+  top of the action bar's Discard button unless the wrapper's `pt-5` holds it off.
+  The lift is a transform and costs no layout height, so that padding is the only
+  thing keeping the two apart.
 
-A second tap on a card that *cannot* be played puts it back down instead. For a
-playable card there is no tap-the-card way out, so the ✕ is the only cancel — don't
-remove it. Safeties still play on the **first** tap: they can never be discarded
-usefully and are always legal, so there is nothing to choose. Taking the top of the
-discard pile is the other exception, and it asks first — see "The discard rule".
+There is no tap-the-card way out of a selection any more, in the hand or on the pile,
+because the second tap always commits. The ✕ is therefore the only cancel in both
+places — don't remove it. Safeties still play on the **first** tap: they can never be
+discarded usefully and are always legal, so there is nothing to choose.
 
 None of this is covered by tests. `vitest.config.ts` runs no component tests on
 purpose, so changes here are verified in the browser.
