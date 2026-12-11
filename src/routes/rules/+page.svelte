@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { base } from '$app/paths';
+	import BackButton from '$lib/components/BackButton.svelte';
 	import { HAZARD_META, REMEDY_META, SAFETY_META, type Hazard, type Remedy, type Safety } from '$lib/game/cards';
 	const hazards = Object.keys(HAZARD_META) as Hazard[];
 	const remedies = Object.keys(REMEDY_META) as Remedy[];
@@ -11,7 +12,7 @@
 </svelte:head>
 
 <main class="safe-top safe-bottom mx-auto max-w-md px-5 pb-6">
-	<a href="{base}/" class="text-sm font-bold text-white/70">← Back</a>
+	<BackButton href="{base}/" class="-ml-1" />
 	<h1 class="mt-3 font-display text-3xl font-extrabold text-white">How to play</h1>
 
 	<section class="mt-5 rounded-2xl border-2 border-white bg-white/85 p-4">

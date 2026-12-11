@@ -11,6 +11,7 @@
 	import { partners } from '$lib/partners/store.svelte';
 	import { fetchWaiting, sendInvite } from '$lib/push/client';
 	import type { Partner } from '$lib/partners/types';
+	import BackButton from '$lib/components/BackButton.svelte';
 	import SignalExchange from '$lib/components/SignalExchange.svelte';
 	import QrCode from '$lib/components/QrCode.svelte';
 	import QrScanner from '$lib/components/QrScanner.svelte';
@@ -479,7 +480,7 @@
 />
 
 <main class="safe-top safe-bottom mx-auto flex min-h-[100dvh] max-w-md flex-col px-5 pb-6">
-	<button onclick={back} class="self-start text-sm font-bold text-white/70">← Back</button>
+	<BackButton onclick={back} class="-ml-1 self-start" />
 	<h1 class="mt-3 font-display text-3xl font-black text-white">Play online</h1>
 
 	{#if error}

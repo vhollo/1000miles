@@ -102,9 +102,10 @@ src/lib/pwa.svelte.ts  self-updating service worker registration
 src/lib/stores/
   game.svelte.ts       GameStore — runes class: persistence, AI loop, online orchestration
   invite.svelte.ts     `invites` — the one incoming invitation, layout → /online hand-off
+  modal.svelte.ts      `modals.any` — is a dialog covering the screen right now
 src/lib/components/    Card, Hand, Tableau, Board, Odometer, Modal, Scoreboard, InstallButton,
                        SignalExchange, QrCode, QrScanner, LinkDot, Lobby, PartnerList, PushToggle,
-                       NicknamePrompt, UpdateNotice, RulePicker
+                       NicknamePrompt, UpdateNotice, RulePicker, BackButton
 src/routes/            / (menu) · /play (board) · /rules · /online (pairing + lobby)
   api/signal/          POST/GET/PUT room broker
   api/ice/             ICE/TURN server config (Metered.ca creds or public fallback)
@@ -190,6 +191,35 @@ discard pile is the other exception, and it asks first — see "The discard rule
 
 None of this is covered by tests. `vitest.config.ts` runs no component tests on
 purpose, so changes here are verified in the browser.
+
+### The back control
+
+`BackButton.svelte` is the one way off a screen: "Quit" in the `/play` header, "Back" at
+the top of `/rules` and `/online`. All three were small text — 20 to 28 px tall — sitting
+directly against the iOS safe-area edge, at the very top of the screen where a thumb is
+least accurate, so taps aimed at them often landed on nothing. The pill has
+`min-h-11` (44 px, Apple's minimum target size) and `touch-manipulation`, the same reason
+`Card.svelte` carries it. Keep the height at or above 44 px.
+
+**A modal takes it out of reach rather than leaving it there dimmed.** `Modal.svelte` is
+`fixed inset-0 z-50`, so the Coup Fourré prompt and the end-of-hand scoreboard cover the
+`/play` header too: Quit stayed visible through the translucent backdrop and took no taps,
+which reads as a broken button. `Modal.svelte` now reports itself to `stores/modal.svelte.ts`
+and `/play` wraps Quit in `class={modals.any ? 'invisible' : ''} inert={modals.any}` —
+`invisible` rather than `hidden` so the header keeps its width and the title stays centred.
+The dialog carries its own way out (the scoreboard's "Home", the prompt's two answers). This
+is the same rule `/play` already follows for its "Connection lost" panel, which stops drawing
+while `game.isOver` because the scoreboard says it instead.
+
+In `stores/modal.svelte.ts` the count is a plain field and only the derived flag is `$state`.
+`Modal.svelte` calls `opened()` from inside an `$effect`, and an effect that both reads and
+writes the same reactive value re-triggers itself until Svelte aborts it with
+`effect_update_depth_exceeded`. Writing a value the effect never reads is safe — keep
+`#count` non-reactive.
+
+The board's own overlays are *not* modals and deliberately leave Quit alone: the
+pass-and-play "Pass the device to…" cover and the "Connection lost" panel are
+`absolute inset-0 z-40` inside the board area, below the header, so Quit stays live there.
 
 ### The discard rule
 

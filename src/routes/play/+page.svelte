@@ -3,9 +3,11 @@
 	import { fly } from 'svelte/transition';
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
+	import BackButton from '$lib/components/BackButton.svelte';
 	import Board from '$lib/components/Board.svelte';
 	import LinkDot from '$lib/components/LinkDot.svelte';
 	import { game, savedOnlineSession } from '$lib/stores/game.svelte';
+	import { modals } from '$lib/stores/modal.svelte';
 	import type { PlayerIndex } from '$lib/game/state';
 
 	let ready = $state(false);
@@ -99,13 +101,14 @@
 
 {#if ready}
 	<div class="flex min-h-[100dvh] flex-col">
-		<header class="safe-top flex items-center justify-between px-4 pb-2">
-			<button
-				onclick={quit}
-				class="rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold text-white/80 ring-1 ring-white/20 backdrop-blur-sm transition hover:bg-white/25"
-			>
-				← Quit
-			</button>
+		<header class="safe-top flex items-center justify-between gap-2 px-4 pb-2">
+			<!-- The Coup Fourré prompt and the end-of-hand scoreboard are both
+			     `fixed inset-0 z-50`, so they cover this header too. Quit stayed
+			     visible through the backdrop and took no taps; now it steps aside
+			     while a dialog is up, and the dialog carries its own way out. -->
+			<div class={modals.any ? 'invisible' : ''} inert={modals.any}>
+				<BackButton label="Quit" onclick={quit} />
+			</div>
 			<div class="text-center leading-tight">
 				<p
 					class="flex items-center justify-center gap-1.5 font-display text-sm font-extrabold text-white/70"
@@ -130,7 +133,7 @@
 					</p>
 				{/if}
 			</div>
-			<span class="w-12"></span>
+			<span class="w-[4.75rem] shrink-0"></span>
 		</header>
 
 		<div class="relative flex-1">

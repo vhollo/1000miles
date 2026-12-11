@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fade, scale } from 'svelte/transition';
 	import { backOut } from 'svelte/easing';
+	import { modals } from '$lib/stores/modal.svelte';
 	import type { Snippet } from 'svelte';
 
 	let {
@@ -8,6 +9,18 @@
 		children,
 		labelledby
 	}: { open?: boolean; children: Snippet; labelledby?: string } = $props();
+
+	/**
+	 * A modal covers the whole viewport, the screen's own header included. Say
+	 * so, so that chrome underneath it (the back control at the top of /play)
+	 * can take itself out of reach instead of sitting there dimmed and taking
+	 * no taps. See `src/lib/stores/modal.svelte.ts`.
+	 */
+	$effect(() => {
+		if (!open) return;
+		modals.opened();
+		return () => modals.closed();
+	});
 </script>
 
 {#if open}
