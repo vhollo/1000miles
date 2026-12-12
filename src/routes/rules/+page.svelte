@@ -1,7 +1,19 @@
 <script lang="ts">
 	import { base } from '$app/paths';
 	import BackButton from '$lib/components/BackButton.svelte';
-	import { HAZARD_META, REMEDY_META, SAFETY_META, type Hazard, type Remedy, type Safety } from '$lib/game/cards';
+	import Card from '$lib/components/Card.svelte';
+	import {
+		DISTANCE_COUNTS,
+		HAZARD_META,
+		REMEDY_META,
+		SAFETY_META,
+		type DistanceValue,
+		type Hazard,
+		type Remedy,
+		type Safety
+	} from '$lib/game/cards';
+	// Integer-like keys come back in ascending order, so this is 25 → 200.
+	const distances = Object.keys(DISTANCE_COUNTS).map(Number) as DistanceValue[];
 	const hazards = Object.keys(HAZARD_META) as Hazard[];
 	const remedies = Object.keys(REMEDY_META) as Remedy[];
 	const safeties = Object.keys(SAFETY_META) as Safety[];
@@ -21,12 +33,22 @@
 			Be the first to travel <strong>exactly 1000 miles</strong> by playing distance cards. You can
 			only drive when you have a green light and no hazard is blocking you.
 		</p>
+		<div class="mt-3 flex justify-center gap-1.5">
+			{#each distances as d (d)}
+				<Card card={{ id: `rules-${d}`, kind: 'distance', value: d }} size="sm" label="{d} miles" />
+			{/each}
+		</div>
+		<p class="mt-3 text-sm text-asphalt/75">
+			Reaching 1000 ends the hand, not the match. Every hand is scored and the scores add up: the
+			<strong>first to 3000 points</strong> wins.
+		</p>
 	</section>
 
 	<section class="mt-4 rounded-2xl border-2 border-white bg-white/85 p-4">
 		<h2 class="font-display text-lg font-extrabold text-asphalt">🔁 Your turn</h2>
 		<p class="mt-1 text-sm text-asphalt/75">
-			Draw a card, then play one or discard one. Tap a card to play it or discard it. You need a
+			Draw a card, then play one or discard one. Tap a card, then tap it again to play or discard
+			it. You need a
 			<strong>Roll (🟢)</strong> before your first mile, and again after any blocking hazard.
 		</p>
 	</section>
@@ -37,8 +59,8 @@
 		</h2>
 		<p class="mt-1 text-sm text-asphalt/75">
 			Whoever starts the game picks one of these before the deal, and it holds for the whole match.
-			While a game is running, a <strong>PREDATOR</strong> badge at the top of the board is what
-			tells you taking is on.
+			While a game is running, a <strong>PREDATOR MODE</strong> badge at the top of the board is
+			what tells you taking is on.
 		</p>
 
 		<p class="mt-3 text-sm text-asphalt/75">
@@ -58,27 +80,20 @@
 					src="{base}/icons/rule-predator.png"
 					alt=""
 					class="inline-block h-[1.15em] w-auto align-[-0.2em]"
-				/> Predator.
+				/> Predator mode.
 			</strong> The <strong>top discard</strong> is yours to take, as long as you can play it
-			right away. Tap the pile and confirm: the card goes straight into
-			play — the miles onto your road, the remedy onto your table, a
+			right away. Tap the pile twice and it goes straight into play — miles onto your road, a
 			<strong>hazard at your opponent</strong>. That is <strong>your move for the turn</strong>,
-			and since it cost you nothing from hand, you pay by
-			<strong>starting your next turn without a draw</strong>.
+			and you pay by <strong>starting your next turn without a draw</strong>.
 		</p>
 		<p class="mt-2 text-xs text-asphalt/70">
-			It doesn't matter who threw the card away — your own discard counts as much as your
-			opponent's, and when someone takes the top card, whatever was under it is in play again. The
-			one condition is that you can play it the moment you take it, so a hazard needs your opponent
-			to be hittable with it right now. A card buried by a later discard is out of reach until it
-			surfaces again. Once the deck runs dry there's no draw left to forfeit, so taking is free —
-			which is exactly when the card you need is the one lying on the pile.
+			It doesn't matter who threw the card away — your own discard counts too.
 		</p>
 	</section>
 
 	<section class="mt-4 rounded-2xl border-2 border-white bg-white/85 p-4">
 		<h2 class="font-display text-lg font-extrabold text-rose-600">💥 Hazards — attack opponents</h2>
-		<ul class="mt-2 space-y-1">
+		<ul class="mt-2 grid grid-cols-2 gap-1">
 			{#each hazards as h (h)}
 				<li class="flex items-center gap-2 text-sm text-asphalt/75">
 					<span class="text-lg">{HAZARD_META[h].emoji}</span>
@@ -105,7 +120,7 @@
 
 	<section class="mt-4 rounded-2xl border-2 border-violet-200 bg-violet-50 p-4">
 		<h2 class="font-display text-lg font-extrabold text-violet-600">🛡️ Safeties &amp; Coup Fourré</h2>
-		<ul class="mt-2 space-y-1">
+		<ul class="mt-2 grid grid-cols-2 gap-1">
 			{#each safeties as s (s)}
 				<li class="flex items-center gap-2 text-sm text-asphalt/75">
 					<span class="text-lg">{SAFETY_META[s].emoji}</span>
@@ -116,7 +131,8 @@
 		<p class="mt-2 text-sm text-asphalt/75">
 			A safety makes you immune forever and lets you play again. If an opponent plays the matching
 			hazard <em>just</em> as you hold its safety, reveal it for a <strong>Coup Fourré</strong>:
-			<strong class="text-violet-600">+300 points</strong> and you steal the turn!
+			the attack never lands, the safety costs you no turn, you draw a replacement for it, and you
+			score <strong class="text-violet-600">+300 points</strong>!
 		</p>
 	</section>
 
@@ -128,7 +144,8 @@
 			<li>Each Coup Fourré — 300</li>
 			<li>Trip completed — 400</li>
 			<li>Safe trip (no 200s) — 300</li>
-			<li>Delayed action / Shutout — 300 / 500</li>
+			<li>Delayed action (deck ran out) — 300</li>
+			<li>Shutout (opponent on 0 miles) — 500</li>
 		</ul>
 	</section>
 

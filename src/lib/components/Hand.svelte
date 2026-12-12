@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Card as CardT } from '$lib/game/cards';
-	import Card from './Card.svelte';
+	import { HAND_SIZE } from '$lib/game/engine';
+	import Card, { SIZE } from './Card.svelte';
 
 	let {
 		cards,
@@ -22,6 +23,16 @@
 		labelFor?: (card: CardT) => string;
 		onselect: (id: string) => void;
 	} = $props();
+
+	/**
+	 * A hand holds `HAND_SIZE` cards between turns and one more right after the
+	 * draw, so seven slots is the most it ever needs. Without the empty ones a
+	 * shorter hand re-centres, which moves every card still in it — the player
+	 * looks away for the opponent's turn and comes back to a rearranged hand.
+	 * The blanks hold that width open instead.
+	 */
+	const SLOTS = HAND_SIZE + 1;
+	const blanks = $derived(Math.max(0, SLOTS - cards.length));
 </script>
 
 <div
@@ -38,5 +49,8 @@
 			size="md"
 			onclick={() => onselect(card.id)}
 		/>
+	{/each}
+	{#each { length: blanks } as _, i (i)}
+		<div class="{SIZE.md.w} {SIZE.md.h} shrink-0" aria-hidden="true"></div>
 	{/each}
 </div>

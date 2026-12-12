@@ -10,7 +10,7 @@ Two players race to exactly 1000 miles across a multi-hand match (first to 3000 
 Every match is played under one of **two discard rules**, chosen before the deal by whoever
 starts the game and fixed for the whole match (`GameState.takeRule`): `'none'` is **Classic
 rules**, the original card game, where a discarded card is out of play, and `'any'` is
-**Predator**, where the top card of the discard pile can be claimed. See "The discard
+**Predator mode**, where the top card of the discard pile can be claimed. See "The discard
 rule" below.
 
 Three ways to play:
@@ -197,6 +197,17 @@ Four things hold that together, and each is easy to undo by accident:
   top of the action bar's Discard button unless the wrapper's `pt-5` holds it off.
   The lift is a transform and costs no layout height, so that padding is the only
   thing keeping the two apart.
+- **`Hand` always lays out `HAND_SIZE + 1` slots**, padding a short hand with empty
+  `div`s the size of a card. A hand holds six cards between turns and seven right
+  after the draw, and `justify-center` would re-centre the shorter one — on a phone
+  the second row's cards shift by 40px every single turn, so the player looks away
+  for the opponent's move and comes back to a rearranged hand. The blanks are sized
+  from `SIZE` in `Card.svelte`, which is exported from a `<script module>` block for
+  exactly this (the same way `Odometer.svelte` exports `CAR_MS`) — don't copy the
+  width and height into `Hand.svelte`, or the two drift apart. They are
+  `aria-hidden`, so the hand still reads as the cards actually held. The padding is
+  unconditional, so late in a hand, once the deck is spent and hands only shrink,
+  the empty slots stay and the hand keeps its full height.
 
 There is no tap-the-card way out of a selection any more, in the hand or on the pile,
 because the second tap always commits. The ✕ is therefore the only cancel in both
@@ -262,15 +273,15 @@ that way rather than pulling in a confetti package.
 
 ### The discard rule
 
-`GameState.takeRule` is `'none'` (Classic rules) or `'any'` (Predator), set once before the
+`GameState.takeRule` is `'none'` (Classic rules) or `'any'` (Predator mode), set once before the
 deal and carried by `nextHand` through every hand of the match. It is a state field rather
 than a setting on the side for one reason: it rides along with the host's normal broadcast,
 so an online guest learns it with no new `NetMessage` variant.
 
-**The values name the mechanic, not the mode.** "Predator" is the player-facing name, and
-it has been renamed twice — it shipped as "robber mode", then "Scavenger". That is exactly
-why the two are kept apart: both renames touched UI strings only, with no save migration
-and nothing for an online peer to relearn. Keep it that way. `'none'` must keep its spelling for a different
+**The values name the mechanic, not the mode.** "Predator mode" is the player-facing name,
+and it has been renamed three times — it shipped as "robber mode", then "Scavenger", then
+"Predator". That is exactly why the two are kept apart: every one of those renames touched UI
+strings only, with no save migration and nothing for an online peer to relearn. Keep it that way. `'none'` must keep its spelling for a different
 reason: a peer on an older build reads this field and treats any value it does not recognise
 as taking being *on*, so only `'none'` reads correctly there.
 

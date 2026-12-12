@@ -1,7 +1,20 @@
+<script lang="ts" module>
+	export type Size = 'sm' | 'md' | 'lg';
+
+	/**
+	 * The footprint of a card at each size. Exported because `Hand.svelte`
+	 * draws empty slots the same size, to hold a played card's place open.
+	 */
+	export const SIZE: Record<Size, { w: string; h: string; num: string; label: string; icon: string }> = {
+		sm: { w: 'w-12', h: 'h-[4.5rem]', num: 'text-xl', label: 'text-[0.44rem]', icon: 'text-lg' },
+		md: { w: 'w-16', h: 'h-24', num: 'text-3xl', label: 'text-[0.55rem]', icon: 'text-2xl' },
+		lg: { w: 'w-20', h: 'h-[7.5rem]', num: 'text-4xl', label: 'text-[0.65rem]', icon: 'text-3xl' }
+	};
+</script>
+
 <script lang="ts">
 	import { cardMeta, type Card, type CardMeta } from '$lib/game/cards';
 
-	type Size = 'sm' | 'md' | 'lg';
 	let {
 		card,
 		playable = false,
@@ -28,11 +41,6 @@
 	// Speed animal per distance value — matches the original Mille Bornes cards
 	const ANIMALS: Record<number, string> = { 25: '🐌', 50: '🦆', 75: '🦋', 100: '🐇', 200: '🐦' };
 
-	const SIZE: Record<Size, { w: string; h: string; num: string; label: string; icon: string }> = {
-		sm: { w: 'w-12', h: 'h-[4.5rem]', num: 'text-xl', label: 'text-[0.44rem]', icon: 'text-lg' },
-		md: { w: 'w-16', h: 'h-24', num: 'text-3xl', label: 'text-[0.55rem]', icon: 'text-2xl' },
-		lg: { w: 'w-20', h: 'h-[7.5rem]', num: 'text-4xl', label: 'text-[0.65rem]', icon: 'text-3xl' }
-	};
 	const sz = $derived(SIZE[size]);
 </script>
 

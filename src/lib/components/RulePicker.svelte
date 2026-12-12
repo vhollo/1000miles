@@ -43,7 +43,7 @@
 		},
 		{
 			value: 'any',
-			label: 'Predator',
+			label: 'Predator mode',
 			blurb: 'The top discard is yours to take.',
 			icon: '/icons/rule-predator.png'
 		}

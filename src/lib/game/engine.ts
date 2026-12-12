@@ -485,7 +485,7 @@ function extraTurn(s: GameState): void {
 function takeRuleLine(rule: TakeRule): string {
 	return rule === 'none'
 		? 'Classic rules — a discarded card is out of play.'
-		: 'Predator — the top card of the discard pile can be claimed.';
+		: 'Predator mode — the top card of the discard pile can be claimed.';
 }
 
 function log(s: GameState, entry: LogEntry): void {
